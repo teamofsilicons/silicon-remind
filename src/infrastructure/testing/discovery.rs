@@ -6,6 +6,7 @@ impl TestEnvironments {
     pub(super) async fn discover(
         &self,
         secret: &SecretString,
+        expected_id: Option<Uuid>,
     ) -> Result<EnvironmentLease, AppError> {
         let (iam, current) = IamClient::discover(&self.iam_settings, secret)
             .await
@@ -15,6 +16,9 @@ impl TestEnvironments {
                     AppError::DependencyUnavailable { dependency: "iam" }
                 }
             })?;
+        if expected_id.is_some_and(|id| id != current.environment_id) {
+            return Err(AppError::Unauthenticated);
+        }
         let meta = current
             .environment
             .as_ref()

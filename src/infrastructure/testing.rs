@@ -415,7 +415,7 @@ impl TestEnvironments {
             if exclusive {
                 return Err(AppError::Forbidden);
             }
-            return self.discover(key).await;
+            return self.discover(key, None).await;
         }
         if key.expose_secret().len() != 32
             || !key
@@ -542,7 +542,8 @@ impl TestEnvironments {
             let secret = credentials
                 .iam_app_secret
                 .ok_or(AppError::Unauthenticated)?;
-            return Box::pin(self.discover(&SecretString::from(secret))).await;
+            return Box::pin(self.discover(&SecretString::from(secret), Some(environment.id)))
+                .await;
         }
         let iam_key = EnvironmentKey::new(credentials.iam_key).map_err(iam_error)?;
         let iam = credentials
