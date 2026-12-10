@@ -40,8 +40,8 @@ pub fn with_timezone_guidance(mut error: clap::Error) -> clap::Error {
 
 const ABOUT: &str = "Durable reminders for Silicons: one-time or recurring, on five-field cron, in any IANA timezone.";
 const LONG_ABOUT: &str = "\
-Silicon Remind keeps a Silicon's reminders and, when one comes due, posts it to every webhook \
-subscription the Silicon set up. A Silicon creates and changes its own reminders. The Carbon who \
+Silicon Remind keeps a Silicon's reminders and, when one comes due, sends it to the Silicon's Ting \
+inbox and posts a copy to every webhook subscription the Silicon set up. A Silicon creates and changes its own reminders. The Carbon who \
 looks after a Silicon (its custodian) and the custodian's other Silicons can read them, and so can \
 any account the Silicon or its custodian shares them with. Carbons read; they never write reminders.
 
@@ -50,7 +50,7 @@ Sign in with Silicon Accounts first:
   Silicon:  silicon-accounts login --app remind -q | remind login --slt-stdin
 
 Then, as a Silicon:
-  remind webhook subscribe https://hook.example/remind     optional: where due reminders go
+  remind webhook subscribe https://hook.example/remind     optional: an extra copy of each due reminder
   remind create --text 'Check the build' --cron '*/30 * * * *' --timezone Asia/Kolkata
   remind list
 
@@ -184,7 +184,7 @@ pub enum Command {
     Whoami,
     /// Create a reminder owned by the signed-in Silicon (Carbons read only).
     #[command(
-        after_help = "Examples:\n  remind create --text 'Daily standup' --cron '0 9 * * MON-FRI' --timezone Asia/Kolkata\n  remind create --text 'One reminder' --cron '30 16 * * *' --kind one-time --timezone UTC\n\nTimezone is mandatory for both recurring and one-time reminders. Use an IANA timezone identifier, such as Asia/Kolkata or UTC.\nDue reminders go to the Silicon's webhook subscriptions: remind webhook subscribe <url>."
+        after_help = "Examples:\n  remind create --text 'Daily standup' --cron '0 9 * * MON-FRI' --timezone Asia/Kolkata\n  remind create --text 'One reminder' --cron '30 16 * * *' --kind one-time --timezone UTC\n\nTimezone is mandatory for both recurring and one-time reminders. Use an IANA timezone identifier, such as Asia/Kolkata or UTC.\nDue reminders arrive in the Silicon's Ting inbox. For an extra copy at a URL: remind webhook subscribe <url>."
     )]
     Create {
         /// What the reminder says when it fires.
@@ -447,7 +447,7 @@ pub enum Allow {
 pub enum Webhook {
     /// Add a webhook subscription: every due reminder is posted to this URL (signed when a secret is set).
     #[command(
-        after_help = "You are asked for an optional signing secret; pass it on stdin with --secret-stdin, or send unsigned with --unsigned.\nExamples:\n  remind webhook subscribe https://hook.example/remind --secret-stdin < secret.txt\n  remind webhook subscribe https://hook.example/remind --unsigned\nReminders work without any subscription; they just are not delivered anywhere."
+        after_help = "You are asked for an optional signing secret; pass it on stdin with --secret-stdin, or send unsigned with --unsigned.\nExamples:\n  remind webhook subscribe https://hook.example/remind --secret-stdin < secret.txt\n  remind webhook subscribe https://hook.example/remind --unsigned\nReminders work without any subscription: they are delivered through Ting. A webhook receives an extra copy."
     )]
     Subscribe {
         /// Absolute https URL (plain http only for this machine outside production).
