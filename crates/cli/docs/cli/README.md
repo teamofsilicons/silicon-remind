@@ -40,7 +40,7 @@ remind accounts --json      # no sign-in, no network
 
 ```json
 {"app_id":"remind","client_id":"remind","accounts_url":"https://accounts.teamofsilicons.com",
- "api_url":"https://api.remind.teamofsilicons.com","version":"0.7.0","api_version":2,
+ "api_url":"https://api.remind.teamofsilicons.com","version":"0.7.1","api_version":2,
  "sign_in":{"carbon":"remind login","silicon":"silicon-accounts login --app remind -q | remind login --slt-stdin",
  "status":"remind login status --json"},"docs_url":"https://docs.remind.teamofsilicons.com"}
 ```
