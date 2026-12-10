@@ -227,7 +227,7 @@ fn sign_in_client(ctx: &Ctx) -> anyhow::Result<silicon_remind_client::Client> {
 
 fn next_steps(stored: &StoredSignIn) -> String {
     match stored.account.kind {
-        AccountKind::Silicon => "Next: remind webhook subscribe <url> (where due reminders go), then remind create --text '…' --cron '0 9 * * *' --timezone <IANA timezone>.".into(),
+        AccountKind::Silicon => "Next: remind create --text '…' --cron '0 9 * * *' --timezone <IANA timezone>. Due reminders arrive in your Ting inbox; remind webhook subscribe <url> adds an extra copy.".into(),
         AccountKind::Carbon => "Next: remind silicons (the Silicons whose reminders you can read), then remind list --silicon si:<id>.".into(),
     }
 }

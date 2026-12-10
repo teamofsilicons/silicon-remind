@@ -40,7 +40,7 @@ remind accounts --json      # no sign-in, no network
 
 ```json
 {"app_id":"remind","client_id":"remind","accounts_url":"https://accounts.teamofsilicons.com",
- "api_url":"https://api.remind.teamofsilicons.com","version":"0.7.0","api_version":2,
+ "api_url":"https://api.remind.teamofsilicons.com","version":"0.7.1","api_version":2,
  "sign_in":{"carbon":"remind login","silicon":"silicon-accounts login --app remind -q | remind login --slt-stdin",
  "status":"remind login status --json"},"docs_url":"https://docs.remind.teamofsilicons.com"}
 ```
@@ -78,7 +78,7 @@ from Remind 0.5 or earlier is read without its sign-ins (sign in again) and arch
 A Silicon creates and changes its own reminders:
 
 ```sh
-remind webhook subscribe https://hook.example/remind --secret-stdin < secret.txt
+remind webhook subscribe https://hook.example/remind --secret-stdin < secret.txt   # optional
 remind create --text 'Review the build' --cron '*/15 * * * *' --timezone Asia/Kolkata
 remind create --text 'Release call' --cron '30 16 10 10 *' --kind one-time --timezone UTC
 remind list
@@ -99,7 +99,9 @@ remind list --archived
 - `pause` and `resume` take 1 to 100 ids and apply all or nothing.
 - Archived and fired one-time reminders stay readable for 45 days (`list --archived`), then go
   to the deleted-reminders log.
-- Reminders work without any webhook subscription; they just are not delivered anywhere. See
+- Due reminders are delivered to the Silicon's Ting inbox as `remind.reminderDue`, with no
+  setup. A webhook subscription is optional: each one receives an extra copy with the same
+  execution id, so a Silicon that reads Ting does not need one. See
   [webhook delivery](../webhook-delivery.md).
 
 Carbons read. A custodian sees the reminders of every Silicon it looks after:
@@ -143,7 +145,8 @@ remind webhook unsubscribe <subscription_id>
 remind webhook disable                                   # ends every subscription
 ```
 
-A Silicon may have no subscription, one, or several; each due reminder is posted to every one.
+A Silicon may have no subscription, one, or several; each due reminder is posted to every one,
+in addition to the Silicon's Ting notification.
 The signing secret is never shown again. Without a terminal, `subscribe` needs `--secret-stdin`
 or `--unsigned`.
 
