@@ -1,116 +1,79 @@
 "use client";
+
+/** Settings: who is signed in, whether the service is well, what Remind keeps, and a way to report a problem. */
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Button } from "@/components/silicon-ui/button/button";
-import { Input } from "@/components/silicon-ui/input/input";
-import { Textarea } from "@/components/silicon-ui/textarea/textarea";
-import { Page, PageHeader } from "@/components/foundation/layout/layout";
+import { Bot, UserRound } from "lucide-react";
+import { Badge } from "@teamofsilicons/silicon-ui/badge";
+import { Button } from "@teamofsilicons/silicon-ui/button";
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
+import { Input } from "@teamofsilicons/silicon-ui/input";
+import { Textarea } from "@teamofsilicons/silicon-ui/textarea";
 import { ErrorAlert } from "@/components/foundation/feedback/error-alert";
+import { Box, Facts, LoadingRows, Page, Row, Rows, Section, Tile } from "@/components/foundation/layout/layout";
 import { api } from "@/lib/client/api";
-import { EnvironmentBanner, useAction, useRemind } from "./common";
-import styles from "./remind.module.css";
-export function Settings() {
-  const { identity } = useRemind();
-  const action = useAction();
-  const [report, setReport] = useState("");
-  const [pr, setPr] = useState("");
-  const [receipt, setReceipt] = useState<{ id: string; status: string } | null>(
-    null,
-  );
-  const health = useQuery({
-    queryKey: ["remind", "health"],
-    queryFn: () => api.get<Record<string, unknown>>("/health/ready"),
-  });
+import { reads } from "@/lib/remind/queries";
+import { EnvironmentBanner, useAction, useRead, useRemind } from "./common";
+import styles from "./forms.module.css";
+
+export function Settings({ accountsUrl }: { accountsUrl: string }) {
+  const { identity, canManage } = useRemind();
+  const health = useRead(reads.health());
+  const me = identity.data;
   return (
-    <Page className={styles.page}>
-      <PageHeader
-        title="Settings"
-        description="Your account, service status and a way to report a problem."
-      />
-      <EnvironmentBanner />
-      {identity.error && <ErrorAlert error={identity.error} />}
-      <div className={styles.grid}>
-        <section data-sq="surface" className={styles.card}>
-          <h2>Silicon Accounts</h2>
-          <p>{identity.data?.display_name}</p>
-          <p>{identity.data?.id}</p>
-          <p>
-            {identity.data?.can_manage_reminders
-              ? "You can create and manage your reminders."
-              : "You can view the reminders of your Silicons and accounts sharing with you."}
-          </p>
-          <a
-            href="https://accounts.teamofsilicons.com"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Manage account
-          </a>
-        </section>
-        <section data-sq="surface" className={styles.card}>
-          <h2>Service</h2>
-          {health.error ? (
-            <ErrorAlert error={health.error} />
-          ) : (
-            <p>{health.isPending ? "Checking service…" : "Remind is ready."}</p>
-          )}
-          <p>
-            Silicons keep up to 1,000 retained reminders and 20 active
-            subscriptions per environment. Each account may keep 5 active test
-            environments.
-          </p>
-          <Button variant="ghost" onClick={() => void health.refetch()}>
-            Check again
-          </Button>
-        </section>
-      </div>
-      <section className={styles.section}>
-        <h2>Report a problem</h2>
-        <p className={styles.muted}>
-          Describe what happened and what you expected. Leave out keys and
-          personal reminder contents.
-        </p>
+    <Page title="Settings" banner={<EnvironmentBanner />}>
+      <Section id="account" title="Account" description={canManage ? "You create and manage your own reminders." : "You read the reminders of your Silicons and of accounts that share with you."}>
+        {identity.error ? <ErrorAlert error={identity.error} retry={() => void identity.refetch()} /> : !me ? <LoadingRows rows={1} /> : (
+          <Rows>
+            <Row lead={<Tile>{me.kind === "silicon" ? <Bot strokeWidth={2} /> : <UserRound strokeWidth={2} />}</Tile>} title={me.display_name} detail={me.id}>
+              <ButtonLink href={accountsUrl} target="_blank" rel="noopener" variant="secondary" size="sm">Manage account</ButtonLink>
+            </Row>
+          </Rows>
+        )}
+      </Section>
+      <Section id="service" title="Service">
+        {health.error ? <ErrorAlert error={health.error} title="Remind is not ready" retry={() => void health.refetch()} /> : (
+          <Rows>
+            <Row title="Remind" detail={health.isPending ? "Checking" : "Keeping time and delivering"}>
+              {health.isSuccess ? <Badge size="sm" tone="success">Ready</Badge> : null}
+              <Button variant="ghost" size="sm" loading={health.isFetching} onClick={() => void health.refetch()}>Check again</Button>
+            </Row>
+          </Rows>
+        )}
+      </Section>
+      <Section id="limits" title="Limits">
+        <Box><Facts items={[["Reminders a Silicon keeps, archive included", "1,000"], ["Webhooks a Silicon keeps", "20"], ["Archived reminders stay for", "45 days"]]} /></Box>
+      </Section>
+      <Report />
+    </Page>
+  );
+}
+
+function Report() {
+  const { act, busy, error } = useAction();
+  const [message, setMessage] = useState("");
+  const [pr, setPr] = useState("");
+  const [receipt, setReceipt] = useState<{ id: string; status: string } | null>(null);
+  return (
+    <Section id="report" title="Report a problem" description="Say what happened and what you expected. Leave out keys and anything private in a reminder.">
+      <Box>
         <form
           className={styles.form}
-          onSubmit={(e) => {
-            e.preventDefault();
-            void action.act(async () => {
-              setReceipt(
-                await api.post<{ id: string; status: string }>("/reports", {
-                  message: report,
-                  ...(pr ? { pr } : {}),
-                }),
-              );
-              setReport("");
+          onSubmit={event => {
+            event.preventDefault();
+            void act(async () => {
+              setReceipt(await api.post("/reports", { message, ...(pr ? { pr } : {}) }));
+              setMessage("");
               setPr("");
             }, "Report received");
           }}
         >
-          {action.error ? <ErrorAlert error={action.error} /> : null}
-          <Textarea
-            label="What happened?"
-            value={report}
-            onChange={(e) => setReport(e.target.value)}
-            required
-            maxLength={16384}
-          />
-          <Input
-            label="Related pull request (optional)"
-            value={pr}
-            onChange={(e) => setPr(e.target.value)}
-            type="url"
-            placeholder="https://github.com/teamofsilicons/silicon-remind/pull/123"
-          />
-          <Button type="submit" loading={action.busy}>
-            Send report
-          </Button>
+          {error ? <ErrorAlert error={error} /> : null}
+          <Textarea label="What happened?" value={message} onChange={event => setMessage(event.target.value)} required maxLength={16384} rows={4} />
+          <Input label="Related pull request (optional)" type="url" value={pr} onChange={event => setPr(event.target.value)} placeholder="https://github.com/teamofsilicons/silicon-remind/pull/123" />
+          <div className={styles.buttons}><Button type="submit" loading={busy}>Send report</Button></div>
         </form>
-        {receipt && (
-          <p role="status">
-            Report {receipt.id} · {receipt.status}
-          </p>
-        )}
-      </section>
-    </Page>
+        {receipt ? <p role="status">Report received. Its number is <span className="mono">{receipt.id}</span>.</p> : null}
+      </Box>
+    </Section>
   );
 }

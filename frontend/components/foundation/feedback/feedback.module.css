@@ -1,0 +1,11 @@
+.alert { width: 100%; }
+.reference { display: block; margin-top: var(--space-tight); color: var(--text-muted); font: var(--hint); overflow-wrap: anywhere; }
+.retry { display: block; margin-top: var(--space-group); }
+
+.problem { display: grid; min-height: min(70dvh, 640px); align-content: center; justify-items: center; gap: var(--space-group); padding: var(--space-page) var(--gutter); text-align: center; }
+.icon { display: grid; width: 40px; height: 40px; place-items: center; margin-bottom: var(--space-tight); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface); box-shadow: var(--shadow-resting); color: var(--accent-ink); }
+.icon svg { width: 20px; height: 20px; }
+.problem h1 { font: var(--display); letter-spacing: var(--display-tracking); }
+.problem p { max-width: 48ch; color: var(--text-secondary); font: var(--body); letter-spacing: var(--body-tracking); }
+.problem .reference { color: var(--text-muted); font: var(--hint); }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-related); margin-top: var(--space-related); }

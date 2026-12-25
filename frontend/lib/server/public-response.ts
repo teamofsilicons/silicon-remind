@@ -1,7 +1,7 @@
 /**
  * Responses for the public files (robots.txt, the sitemap, llms.txt, the manifest), copied from the store: the right
  * content type, open to any origin (they are public reads), cacheable with an ETag (a matching If-None-Match answers
- * 304), and nosniff. Structured errors share one shape: {"error": {"code", "message", "hint"}}.
+ * 304), and nosniff.
  */
 import { createHash } from "node:crypto";
 
@@ -43,24 +43,6 @@ export function publicResponse(request: Request, body: string, { type, maxAge = 
     if (match && match.split(",").some(value => value.trim().replace(/^W\//, "") === etag)) return new Response(null, { status: 304, headers: base });
   }
   return new Response(request.method === "HEAD" ? null : body, { status, headers: base });
-}
-
-export function jsonResponse(request: Request, value: unknown, options: Omit<PublicResponseOptions, "type"> = {}): Response {
-  return publicResponse(request, `${JSON.stringify(value, null, 2)}\n`, { type: "application/json; charset=utf-8", ...options });
-}
-
-export interface ApiError {
-  code: string;
-  message: string;
-  hint: string;
-}
-
-/** A structured error: never cached, always JSON. */
-export function errorResponse(status: number, error: ApiError, headers: Record<string, string> = {}): Response {
-  return new Response(`${JSON.stringify({ error }, null, 2)}\n`, {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...CORS_HEADERS, ...headers },
-  });
 }
 
 /** The answer to a CORS preflight for the public endpoints. */

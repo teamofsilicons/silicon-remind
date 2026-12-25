@@ -1,22 +1,22 @@
 "use client";
 
 /**
- * Everything the signed-in workspace shares, mounted once by its layout: the TanStack Query client (errors toast with
- * message and hint; a 401 ends the session), the Silicon UI toast stack, the squircle runtime for browsers without
- * corner-shape, Motion's reduced-motion setting, and the session keeper started with what the server rendered.
- * The public pages (the landing page, sign-in) mount none of this.
+ * Everything the signed-in workspace shares, mounted once by its layout: the query cache (started with who is signed in,
+ * read on the server), next/link as the link every Silicon UI component renders, toasts, and the session keeper. The
+ * public pages mount none of this.
  */
+import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { MotionConfig } from "motion/react";
-import { ToastStack, ToastStackProvider, useToastStack } from "@/components/silicon-ui/toast-stack/toast-stack";
-import { SquircleRuntime } from "@/components/foundation/squircle/squircle";
+import { SiliconProvider } from "@teamofsilicons/silicon-ui/provider";
+import { ToastStack, ToastStackProvider, useToastStack } from "@teamofsilicons/silicon-ui/toast-stack";
+import { EnvironmentProvider, type EnvironmentChoice } from "@/components/remind/common";
 import type { SessionView } from "@/lib/account";
 import { createQueryClient } from "@/lib/client/query";
 import { startSessionKeeper } from "@/lib/client/session";
 import { connectToasts } from "@/lib/notify";
-import { applyTheme } from "@/lib/theme";
-import styles from "./providers.module.css";
+import { reads } from "@/lib/remind/queries";
+import type { Identity } from "@/lib/remind/types";
 
 /** Hands the mounted toast stack to lib/notify, so toasts can be raised from anywhere. */
 function ToastBridge() {
@@ -25,13 +25,12 @@ function ToastBridge() {
   return null;
 }
 
-export function Providers({ session, children }: { session: SessionView; children: ReactNode }) {
-  const [client] = useState(createQueryClient);
-
-  // The boot script painted the stored theme; from here the theme store keeps <html> in sync.
-  useEffect(() => {
-    applyTheme();
-  }, []);
+export function Providers({ session, environment, identity, children }: { session: SessionView; environment: EnvironmentChoice; identity: Identity | null; children: ReactNode }) {
+  const [client] = useState(() => {
+    const created = createQueryClient();
+    if (identity) created.setQueryData(reads.identity(environment?.id ?? "production").key, identity);
+    return created;
+  });
 
   // The keeper refreshes the sign-in ahead of expiry (lib/client/session.ts). A later render can hand it a newer expiry.
   useEffect(() => {
@@ -39,15 +38,14 @@ export function Providers({ session, children }: { session: SessionView; childre
   }, [session]);
 
   return (
-    <MotionConfig reducedMotion="user">
-      <QueryClientProvider client={client}>
+    <QueryClientProvider client={client}>
+      <SiliconProvider link={Link}>
         <ToastStackProvider>
-          <SquircleRuntime />
-          {children}
+          <EnvironmentProvider environment={environment}>{children}</EnvironmentProvider>
           <ToastBridge />
-          <ToastStack label="Notifications" className={styles.toasts} />
+          <ToastStack label="Notifications" />
         </ToastStackProvider>
-      </QueryClientProvider>
-    </MotionConfig>
+      </SiliconProvider>
+    </QueryClientProvider>
   );
 }

@@ -74,12 +74,10 @@ export type Subscription = {
   endpoint_url: string;
   updated_at: string;
 };
-export const date = (value: string | null | undefined) =>
-  value
-    ? new Date(value).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })
-    : "—";
+export type Ting = {
+  configured: boolean;
+  simulated: boolean;
+  registered_at: string | null;
+};
 export const accountName = (account: Account | null | undefined) =>
   account?.id || account?.uuid || "Unavailable account";

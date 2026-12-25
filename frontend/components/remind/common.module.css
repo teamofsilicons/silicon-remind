@@ -1,0 +1,6 @@
+.banner { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-related) var(--space-group); padding: var(--space-related) var(--space-inset); border-bottom: 1px solid color-mix(in oklab, var(--accent) 24%, transparent); background: var(--accent-subtle); color: var(--accent-strong); font: var(--small); letter-spacing: var(--small-tracking); }
+.banner p { flex: 1 1 18rem; }
+.banner strong { font-weight: var(--weight-medium); }
+.banner span { color: var(--text-soft); }
+.banner svg { flex: none; }
+.more { justify-self: center; }

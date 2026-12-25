@@ -27,11 +27,10 @@ test("the landing page says what the app is, how to install it and how to sign i
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["x-frame-options"]).toBe("DENY");
   expect(headers["x-content-type-options"]).toBe("nosniff");
-  // The theme boot script carries the nonce, so it runs under the CSP (browsers hide nonces from the DOM: read the HTML).
+  // Inline scripts carry the nonce, so they run under the CSP (browsers hide nonces from the DOM: read the HTML).
   const nonce = /'nonce-([^']+)'/.exec(headers["content-security-policy"]!)![1];
   const html = await response!.text();
   expect(html).toContain(`<script nonce="${nonce}">`);
-  // And it ran: the theme is on <html> before React does anything.
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 

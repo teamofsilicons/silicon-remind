@@ -36,7 +36,7 @@ TEST_STACK_JSON=/path/to/test-stack.json REMIND_E2E_MINT=/path/to/mint.mts pnpm 
 TEST_STACK_JSON=/path/to/test-stack.json REMIND_E2E_MINT=/path/to/mint.mts pnpm screens
 ```
 
-The browser suite exercises hosted email sign-in, refresh/replay and cross-site protections, real Carbon test-environment administration and native Silicon reminder/share/webhook/archive flows. `mint.mts` is the shared isolated Accounts testkit. No production tokens are used. Screenshot runs seed real reminders, check populated pages with axe WCAG 2.2 AA and assert no horizontal overflow in light/dark desktop/phone views. Local artifacts are under `test-results/`; selected reviewed images are copied to `../docs/migration/screens/`.
+The browser suite exercises hosted email sign-in, refresh/replay and cross-site protections, real Carbon test-environment administration and native Silicon reminder/share/webhook/archive flows. `mint.mts` is the shared isolated Accounts testkit. No production tokens are used. Screenshot runs seed real reminders, check populated pages with axe WCAG 2.2 AA and assert no horizontal overflow on desktop and phone. Local artifacts are under `test-results/`; selected reviewed images are copied to `../docs/migration/screens/`.
 
 ## Deploy
 

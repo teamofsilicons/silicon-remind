@@ -17,6 +17,8 @@ import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { ApiError, errorFromResponse, networkError, type ApiErrorInit } from "../errors";
 import { serverEnv } from "./env";
+import { environmentCookieName, openEnvironment, usesEnvironment } from "./environment";
+import { serviceUrl } from "./forward";
 import { freshSession } from "./fresh";
 import { clientHeaders, safeReturnPath, sessionCookieName, sessionFromCookie, type SessionAccount, type StoredSession } from "./session";
 
@@ -56,6 +58,12 @@ export async function requireSession(returnTo?: string): Promise<PublicSession> 
   redirect(`/auth/sign-in?return_to=${encodeURIComponent(back)}`);
 }
 
+/** The test environment this browser chose, with its key: never pass it to a page whole. */
+export async function currentEnvironment() {
+  const session = await storedSession();
+  return session ? openEnvironment((await cookies()).get(environmentCookieName())?.value, session.acct.uuid) : null;
+}
+
 export interface ApiFetchInit {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** A JSON body (serialised for you). */
@@ -90,8 +98,10 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   const method = init.method ?? (init.body === undefined ? "GET" : "POST");
   const optOut = appConfig.api?.telemetryOptOut;
   const outgoing: Record<string, string> = { Accept: "application/json", ...clientHeaders({ headers: await headers() }), ...init.headers, ...(optOut ? { [optOut]: "off" } : {}), Authorization: `Bearer ${live.at}`, "X-Remind-API-Version": "2" };
+  const environment = usesEnvironment(path) ? await currentEnvironment() : null;
+  if (environment) outgoing["X-Remind-Test-Key"] = environment.key;
   if (init.body !== undefined) outgoing["Content-Type"] = "application/json";
-  const url = `${env.appApiUrl}${path}${queryString(init.query)}`;
+  const url = `${serviceUrl(env.appApiUrl, path)}${queryString(init.query)}`;
   let response: Response;
   try {
     response = await fetch(url, {
@@ -115,9 +125,12 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     }
   }
   if (response.ok) return body as T;
+  // A rotated test key is not the end of the sign-in: the page's own request says so (app/api).
+  const failure = errorFromResponse(response, body, method, path);
+  if (failure.code === "test_key_invalid") throw failure;
   if (response.status === 401) redirect(`/sign-in?reason=session_ended&return_to=${encodeURIComponent(await currentPath())}`);
   if (response.status === 404 && init.notFound) notFound();
-  throw errorFromResponse(response, body, method, path);
+  throw failure;
 }
 
 export type ApiResult<T> = { data: T; error: null } | { data: null; error: ApiErrorInit };

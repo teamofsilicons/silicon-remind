@@ -25,18 +25,26 @@ export function formatDate(value: string | number | Date | null | undefined, tim
   return new Intl.DateTimeFormat(LOCALE, { month: "short", day: "numeric", year: "numeric", timeZone: dateOnly ? "UTC" : timeZone }).format(date);
 }
 
-/** "Oct 6, 2026, 14:05" in the given time zone (the visitor's by default); "Not set" for none. */
+/** "Oct 6, 2026, 2:05 PM" in the given time zone (the visitor's by default); "Not set" for none. */
 export function formatDateTime(value: string | number | Date | null | undefined, timeZone?: string): string {
   const date = toDate(value);
   if (!date) return "Not set";
-  return new Intl.DateTimeFormat(LOCALE, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(date);
+  return new Intl.DateTimeFormat(LOCALE, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone }).format(date);
 }
 
-/** "14:05" in a time zone; "Not set" for none. */
+/** "2:05 PM" in a time zone; "Not set" for none. */
 export function formatTime(value: string | number | Date | null | undefined, timeZone?: string, seconds = false): string {
   const date = toDate(value);
   if (!date) return "Not set";
-  return new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit", second: seconds ? "2-digit" : undefined, hourCycle: "h23", timeZone }).format(date);
+  return new Intl.DateTimeFormat(LOCALE, { hour: "numeric", minute: "2-digit", second: seconds ? "2-digit" : undefined, timeZone }).format(date);
+}
+
+/** "Today", "Tomorrow", "Yesterday", "Friday, December 25" (with the year when it is another one), in the reader's days. */
+export function formatDay(value: string | number | Date, now: Date = new Date()): string {
+  const date = new Date(value);
+  const days = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
+  if (Math.abs(days) <= 1) return ["Yesterday", "Today", "Tomorrow"][days + 1]!;
+  return new Intl.DateTimeFormat(LOCALE, { weekday: "long", month: "long", day: "numeric", year: date.getFullYear() === now.getFullYear() ? undefined : "numeric" }).format(date);
 }
 
 const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
@@ -75,19 +83,6 @@ export function plural(count: number, one: string, other = `${one}s`): string {
 /** The noun for an account kind, capitalized: "Carbon" / "Silicon". */
 export function kindNoun(kind: AccountKind): string {
   return kind === "carbon" ? "Carbon" : "Silicon";
-}
-
-/** Splits `c:saket` into prefix and handle for typography. */
-export function splitId(id: string | null | undefined): { prefix: string; handle: string } {
-  if (!id) return { prefix: "", handle: "" };
-  const at = id.indexOf(":");
-  return at < 0 ? { prefix: "", handle: id } : { prefix: id.slice(0, at + 1), handle: id.slice(at + 1) };
-}
-
-/** Initials for an avatar without a photo: "Ada Lovelace" → "AL", "si:scout" → "S". */
-export function initialsOf(name: string): string {
-  const words = name.replace(/^(c|si):/, "").split(/[\s_.-]+/).filter(Boolean);
-  return words.slice(0, 2).map(word => word[0]?.toUpperCase() ?? "").join("") || "?";
 }
 
 /**

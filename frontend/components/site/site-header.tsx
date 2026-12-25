@@ -1,37 +1,33 @@
 /**
- * The public pages' header (server-rendered), as on Silicon Writings, Silicon Apps and Silicon Accounts: the wordmark
- * on the left; on the right the docs (another site, a quiet link) and Sign in (or "Open <app>" once signed in).
- * Nothing else: the page itself says what to do next. Links are plain links: every public page is a full document.
+ * The public pages' header, as on Silicon Accounts: the wordmark, the page's destinations in one quiet group, and the way
+ * in. Server-rendered; the phone menu is the browser's own popover, so it works before any script.
  */
-import { ArrowUpRight } from "lucide-react";
+import { Menu } from "lucide-react";
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
 import { BRAND_NAME, Wordmark } from "@/components/foundation/brand/app-mark";
 import { appConfig } from "@/lib/app.config";
-import { Action } from "./action";
 import styles from "./site.module.css";
 
-export interface SiteHeaderProps {
-  /** This page's path (kept for callers). */
-  path: string;
-  signedIn: boolean;
-}
+const LINKS = [
+  { href: "/#for-carbons", label: "For Carbons" },
+  { href: "/#for-silicons", label: "For Silicons" },
+  { href: appConfig.links.docs, label: "Docs" },
+  { href: appConfig.links.store, label: "Silicon Apps" },
+];
 
-export function SiteHeader({ signedIn }: SiteHeaderProps) {
-  const account = signedIn ? { href: appConfig.home, label: `Open ${appConfig.name}` } : { href: "/auth/sign-in", label: "Sign in" };
+export function SiteHeader({ signedIn }: { signedIn: boolean }) {
   return (
     <header className={styles.header}>
-      <a className="skip-link" data-sq="surface" href="#main">Skip to content</a>
+      <a className="skip-link" href="#main">Skip to content</a>
       <div className={styles.bar}>
-        <a href="/" className={styles.brand} data-sq="surface" aria-label={`${BRAND_NAME}, home`}>
-          <Wordmark />
-        </a>
-        <div className={styles.actions}>
-          <a href={appConfig.links.docs} className={styles.navLink} data-sq="surface" rel="noopener">
-            Docs
-            <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" className={styles.navExternal} />
-          </a>
-          <Action href={account.href} size="sm" variant="secondary" className={styles.account}>{account.label}</Action>
+        <a href="/" className={styles.brand} aria-label={`${BRAND_NAME}, home`}><Wordmark /></a>
+        <nav className={styles.group} aria-label="Site">{LINKS.map(link => <a key={link.label} href={link.href}>{link.label}</a>)}</nav>
+        <div className={styles.end}>
+          <ButtonLink size="sm" href={signedIn ? appConfig.home : "/auth/sign-in"}>{signedIn ? `Open ${appConfig.name}` : "Sign in"}</ButtonLink>
+          <button type="button" className={styles.toggle} popoverTarget="site-menu" aria-label="Menu"><Menu size={20} strokeWidth={2} aria-hidden="true" /></button>
         </div>
       </div>
+      <nav id="site-menu" popover="auto" className={styles.menu} aria-label="Menu">{LINKS.map(link => <a key={link.label} href={link.href}>{link.label}</a>)}</nav>
     </header>
   );
 }

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { NextRequest } from "next/server";
 import { GET, POST } from "../app/api/[...path]/route";
 import { appConfig } from "../lib/app.config";
-import { forwardRequestHeaders, relayResponseHeaders, upstreamPath } from "../lib/server/forward";
+import { forwardRequestHeaders, relayResponseHeaders, serviceUrl, upstreamPath } from "../lib/server/forward";
 import { sealSession, type StoredSession } from "../lib/server/session";
 import { forgetRefreshes } from "../lib/server/tokens";
 import { json, mockFetch, tokenBody, applyTestEnv } from "./env";
@@ -147,4 +147,9 @@ test("a service that cannot be reached is a 502 in the kit's error shape", async
   const body = await response.json();
   assert.equal(body.error.code, "service_unreachable");
   assert.match(body.error.message, /could not reach its service for GET \/v1\/reminders: connect ECONNREFUSED/);
+});
+
+test("health checks go to the service's root, everything else under its versioned base", () => {
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/health/ready"), "http://api:8080/health/ready");
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/schedules/1"), "http://api:8080/api/v2/schedules/1");
 });
