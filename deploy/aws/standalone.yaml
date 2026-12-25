@@ -180,6 +180,8 @@ Resources:
                 'REMIND_DATABASE_MAX_CONNECTIONS', 'REMIND_LOG_FILTER', 'REMIND_REQUEST_TIMEOUT_SECONDS',
                 'REMIND_WEBHOOK_CONNECT_TIMEOUT_MS', 'REMIND_WEBHOOK_REQUEST_TIMEOUT_MS',
                 'REMIND_WEBHOOK_MAX_RESPONSE_BYTES', 'REMIND_WORKER_MAX_DELIVERY_CONCURRENCY',
+                'REMIND_POSTMARK_SERVER_TOKEN', 'REMIND_TELEMETRY_ENABLED',
+                'REMIND_TELEMETRY_TABLE_KEY', 'REMIND_TELEMETRY_HOME', 'REMIND_TEST_WEBHOOK_URLS',
             }
             values = {k: source[k] for k in allow if k in source}
             values.update({
@@ -222,6 +224,7 @@ Resources:
             #!/bin/bash
             set -Eeuo pipefail
             docker rm -f remind-caddy remind-api remind-worker >/dev/null 2>&1 || true
+            install -d -m 0700 -o 10001 -g 10001 /var/lib/remind/telemetry-api /var/lib/remind/telemetry-worker
             docker run -d --name remind-api --restart unless-stopped \
               --log-opt max-size=10m --log-opt max-file=3 \
               --network remind --env-file /etc/remind/runtime.env \
@@ -229,6 +232,7 @@ Resources:
               --cap-drop ALL --security-opt no-new-privileges:true \
               --health-cmd 'busybox wget -q -O /dev/null http://127.0.0.1:8080/health/ready' \
               --health-interval 30s --health-timeout 5s --health-retries 3 \
+              --mount type=bind,source=/var/lib/remind/telemetry-api,target=/var/lib/remind/telemetry \
               --entrypoint /usr/local/bin/remind-api '${BackendImageUri}'
             docker run -d --name remind-worker --restart unless-stopped \
               --log-opt max-size=10m --log-opt max-file=3 \
@@ -237,6 +241,7 @@ Resources:
               --cap-drop ALL --security-opt no-new-privileges:true \
               --health-cmd 'busybox wget -q -O /dev/null http://127.0.0.1:9090/health/ready' \
               --health-interval 30s --health-timeout 5s --health-retries 3 \
+              --mount type=bind,source=/var/lib/remind/telemetry-worker,target=/var/lib/remind/telemetry \
               --entrypoint /usr/local/bin/remind-worker '${BackendImageUri}'
             docker volume create remind-caddy-data >/dev/null 2>&1 || true
             docker volume create remind-caddy-config >/dev/null 2>&1 || true
