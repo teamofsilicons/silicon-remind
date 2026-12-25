@@ -1,6 +1,11 @@
-# Standalone EC2 deployment
+# Standalone EC2 deployment (retired host)
 
-## Current Accounts deployment
+**Do not release with this guide.** It describes the EC2 host that ran Remind until 2026-12-25, when its instance was
+terminated. Remind now runs on another server, described in [live/README.md](live/README.md). `deploy-standalone.sh`,
+`deploy-web.py` and `install-web.sh` were written for the old host, which ran Remind in Docker containers; the current
+server does not use Docker. The list of settings under [Runtime secret](#runtime-secret) is still a useful reference.
+
+## Accounts deployment on this host
 
 The Accounts API and worker use the database `silicon_remind_accounts` and the
 runtime secret `silicon-remind/accounts-production`. The website connects to
@@ -18,7 +23,7 @@ flags and verify a due reminder in its owner's Ting inbox. Use the
 The [original parallel rollout](../../docs/migration/parallel-production.md)
 and the sections below describe the older IAM host configuration.
 
-Production Remind runs on one ARM64 `t4g.small` in `vpc-04b23a487cfe0bd8e`, public subnet
+Production Remind ran on one ARM64 `t4g.small` in `vpc-04b23a487cfe0bd8e`, public subnet
 `subnet-07945746462c26b2d`, created by the CloudFormation stack `silicon-remind-standalone`
 ([standalone.yaml](standalone.yaml)). There is no load balancer: the instance has a public IPv4 address and
 Caddy terminates TLS for three names, all on this host:

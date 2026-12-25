@@ -1,7 +1,9 @@
 # Production deployment and releases
 
-Production Remind runs on one ARM64 EC2 host: the API, the worker, the web and the documentation site behind Caddy.
-The [standalone guide](../deploy/aws/README-standalone.md) has the commands. The AWS profile is
+Production Remind runs on one ARM64 EC2 host, which it shares with other apps: the API, the worker, the web and the
+documentation site behind Caddy. The [live server record](../deploy/aws/live/README.md) lists its services, ports and
+files. The [standalone guide](../deploy/aws/README-standalone.md) describes the host used until 2026-12-25; do not
+release with its commands. The AWS profile is
 `silicon-deployment`, account `234951665042`, region `us-east-1`. Public names:
 
 - `https://api.remind.teamofsilicons.com`: the API (`/api/*`, `/health/*`) and the Silicon Accounts app
@@ -30,14 +32,13 @@ Interfaces request the app ID `remind` and send its access token to the Accounts
 
 ## Runtime and data
 
-The API and worker use the same ARM64 image and AWS RDS CA bundle.
+The API and worker binaries come from the same ARM64 build and use the AWS RDS CA bundle. They run as systemd
+services on the host, not in containers.
 The Accounts runtime role `remind_accounts_runtime` reads and writes reminders in
 `silicon_remind_accounts`. Schema changes use the migration owner. Back up the
 database and the webhook encryption keyring together.
 
-Production test environments were retired in October 2026. The Accounts installer
-omits the old test database URL when it prepares `/etc/remind/accounts/runtime.env`
-from the `silicon-remind/accounts-production` secret.
+Production test environments were retired in October 2026.
 The public `GET /api/versions` reports which features the deployment supports.
 
 The production worker registers its notification type in Ting with
@@ -54,14 +55,16 @@ Silicon and records a separate outcome for any configured webhook copies.
    server code, publish `silicon-remind-client`, wait for crates.io to index it, then publish `silicon-remind-cli`
    (it depends on that version). Use the stored registry credential without putting it in shell arguments or logs.
    Versions cannot be overwritten: record them before publishing.
-3. **Backend.** Build the image from reviewed source (or run `.github/workflows/deployment-builds.yml`), push a
-   unique tag to ECR `silicon-remind-production` and resolve its digest. Stop writers if the migration needs it, take
-   database backups, run `remind-migrate` with the migration owner's credentials, re-apply
-   [runtime-grants.sql](../deploy/runtime-grants.sql), check a temporary API container's `/health/ready` with the
-   real configuration, then replace the API and worker containers with the new digest.
-4. **Web.** Build the ARM64 image from `frontend/`, push it, and install it with `deploy/aws/deploy-web.py <digest>`.
-5. **Docs.** `npm ci && npm run build && npm run check` in `docs-site/`, then publish `docs-site/dist/` (see
-   [docs-site/README.md](../docs-site/README.md)).
+3. **Backend.** Build the ARM64 image from reviewed source with `.github/workflows/deployment-builds.yml`; the host runs
+   the `remind-api` and `remind-worker` binaries from that image. Stop writers if the migration needs it, take database
+   backups, run `remind-migrate` with the migration owner's credentials, and re-apply
+   [runtime-grants.sql](../deploy/runtime-grants.sql) before replacing the binaries.
+4. **Web.** Build the standalone Next.js server from `frontend/`.
+5. **Docs.** `npm ci && npm run build && npm run check` in `docs-site/`. The host serves `docs-site/dist/` from
+   `/opt/remind/docs`.
+
+The commands that install steps 3 to 5 on the current host are not in this repository yet. `deploy/aws/deploy-web.py`
+and `deploy/aws/deploy-standalone.sh` were written for the previous host.
 
 Migrations are forward-only: rolling back an image does not undo them. Check public `/health/ready`,
 `GET /api/versions` (`"current": 2`), a Silicon signing in with `remind login` and creating a reminder, and its
@@ -82,7 +85,8 @@ to 1. For updates, keep every existing stack parameter unless you mean to change
 
 ## DNS
 
-Namecheap manages `teamofsilicons.com`. `backend.remind` is an A record to the host's public IP; `remind` and
-`docs.remind` are CNAMEs of it. Change only these records; never replace unrelated records from a stale zone snapshot.
+Namecheap manages `teamofsilicons.com`. `api.remind` and `backend.remind` are A records to the host's public IP;
+`remind` and `docs.remind` are CNAMEs of `backend.remind`, so keep that record although its service is retired. Change
+only these records; never replace unrelated records from a stale zone snapshot.
 
 Earlier deployments, with their digests and evidence, are recorded in [docs/history/deploy/](history/deploy/).

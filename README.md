@@ -212,8 +212,9 @@ roles.
 
 The Compose stack is for local development. A deployment injects secrets from the platform's secret manager, runs the
 migrator as a one-shot release step, exposes only the API publicly, keeps worker port `9090` reachable only from
-health probes and the metrics collector, and preserves graceful `SIGTERM` windows. Production runs on one EC2 host:
-[deploy/aws/README-standalone.md](deploy/aws/README-standalone.md) and [docs/deployment.md](docs/deployment.md).
+health probes and the metrics collector, and preserves graceful `SIGTERM` windows. Production runs on one EC2 host,
+shared with other apps: [docs/deployment.md](docs/deployment.md) and
+[deploy/aws/live/README.md](deploy/aws/live/README.md).
 
 ## Repository layout
 
