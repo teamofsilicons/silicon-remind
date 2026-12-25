@@ -73,6 +73,61 @@ async fn valid_tokens_pass_and_bad_ones_get_precise_401s() -> anyhow::Result<()>
 }
 
 #[tokio::test]
+async fn id_tokens_and_tampered_tokens_never_sign_in() -> anyhow::Result<()> {
+    let harness = Harness::new().await?;
+    harness
+        .seed("Ada", ActorKind::Carbon, "c:ada", None)
+        .await?;
+    let without = |names: &[&str]| {
+        let mut claims = harness.claims("Ada", ActorKind::Carbon, "c:ada");
+        if let Some(claims) = claims.as_object_mut() {
+            claims.retain(|name, _| !names.contains(&name.as_str()));
+        }
+        harness.signer.sign(&claims)
+    };
+    let token = without(&[])?;
+    let other = without(&["scope"])?;
+    let (signed, _) = token.rsplit_once('.').unwrap_or_default();
+    let (_, signature) = other.rsplit_once('.').unwrap_or_default();
+
+    for (case, token, expected) in [
+        ("no sign-in id", without(&["fid"])?, "token_missing_claim"),
+        (
+            "no membership id",
+            without(&["mid"])?,
+            "token_missing_claim",
+        ),
+        (
+            "an ID token, which has neither",
+            without(&["fid", "mid"])?,
+            "token_missing_claim",
+        ),
+        (
+            "the signature of another token",
+            format!("{signed}.{signature}"),
+            "token_bad_signature",
+        ),
+    ] {
+        let bearer = format!("Bearer {token}");
+        let (status, body) = harness
+            .send("GET", "/api/v2/auth/me", Some(&bearer), None, &[])
+            .await?;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::UNAUTHORIZED, expected),
+            "{case}: {body}"
+        );
+    }
+
+    let bearer = format!("Bearer {token}");
+    let (status, body) = harness
+        .send("GET", "/api/v2/auth/me", Some(&bearer), None, &[])
+        .await?;
+    assert_eq!(status, StatusCode::OK, "the untouched token works: {body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_unknown_key_refetches_the_jwks_once_and_accepts_a_rotated_key() -> anyhow::Result<()> {
     let harness = Harness::new().await?;
     harness
