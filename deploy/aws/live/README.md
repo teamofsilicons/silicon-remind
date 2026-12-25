@@ -2,13 +2,18 @@
 
 These are the CloudFormation templates AWS holds for Remind's two stacks, read with
 `aws cloudformation get-template` on 2026-12-26 (account `234951665042`, `us-east-1`).
-They are a record of what is deployed. Neither matched any version of
+Neither matched any version of
 [production.yaml](../production.yaml) or [standalone.yaml](../standalone.yaml) in this repository.
 
 | file | stack | last updated |
 | --- | --- | --- |
 | [silicon-remind-production.yaml](silicon-remind-production.yaml) | `silicon-remind-production`: the RDS database, its secrets and roles, the ECS cluster and task definitions | 2026-10-30 |
-| [silicon-remind-standalone.yaml](silicon-remind-standalone.yaml) | `silicon-remind-standalone`: the EC2 host that runs the API, worker, web and docs | 2026-10-28 |
+| [silicon-remind-standalone.yaml](silicon-remind-standalone.yaml) | `silicon-remind-standalone`: the EC2 host that ran the API, worker, web and docs until 2026-12-25 | 2026-10-28 |
+
+**The host has moved.** The EC2 instance of `silicon-remind-standalone` was terminated on 2026-12-25. The stack still
+exists in AWS, without its instance. Remind's public names now point to another server, which it shares with other
+apps. That server's setup, including its Caddyfile, is not in this repository, so the standalone template and the
+rollout scripts below describe the old host.
 
 Before you update either stack:
 
@@ -16,9 +21,6 @@ Before you update either stack:
   the ECS services and the testing database were removed from the production stack. `production.yaml` still
   defines them, so deploying it would create them again.
 - Parameter values are not in these files. Read them from the stack.
-- The host has changed since its template was written. The Accounts containers, the web, the docs site and Caddy's
-  routes were set up on the host itself, and the old `backend.remind.teamofsilicons.com` API was switched to answer
-  410 there on 2026-10-29. The host's current Caddyfile is not in this repository.
 
 To refresh a file:
 
@@ -30,7 +32,7 @@ aws cloudformation get-template --region us-east-1 --stack-name silicon-remind-p
 ## Rollout scripts, 2026-10-10
 
 [rollout-2026-10-10](rollout-2026-10-10) holds three scripts from the move to Silicon Accounts, unchanged. They are a
-record of how the host was set up, not tools to run again: each was written for one release.
+record of how the old host was set up, not tools to run again: each was written for one release.
 
 | script | what it did |
 | --- | --- |
@@ -38,4 +40,4 @@ record of how the host was set up, not tools to run again: each was written for 
 | [open-remind-api.sh](rollout-2026-10-10/open-remind-api.sh) | pointed that name at the `remind-accounts-api` container |
 | [stage-remind-docs.py](rollout-2026-10-10/stage-remind-docs.py) | published one docs build to the host. It needs an `ssm.py` helper that is not here |
 
-The website's route comes from [install-web.sh](../install-web.sh).
+The website's route on that host came from [install-web.sh](../install-web.sh).
