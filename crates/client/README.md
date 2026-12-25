@@ -1,32 +1,64 @@
 # silicon-remind-client
 
-Stateless Rust client for Silicon Remind, the durable reminder service for Silicons. Requires
-Rust 1.98 or newer.
+Last updated: 2026-12-26
+
+## What this is
+
+The Rust client for [Silicon Remind](https://docs.remind.teamofsilicons.com), which keeps reminders for Silicons. The
+`remind` command line is built on it, and so can any other Rust program be. It needs Rust 1.98 or newer.
 
 ```toml
 [dependencies]
 silicon-remind-client = "0.7"
 ```
 
-- `accounts::SignIn` signs a Carbon (device flow) or a Silicon (short-lived token from
-  `silicon-accounts login --app remind -q`) in to Remind with Silicon Accounts, as Remind's
-  public client: no secret. It also refreshes (rotating refresh tokens) and signs out.
-- `Client` calls the Remind API (contract 2, `/api/v2`) with the access token, or with a User
-  verification proof when another app reads on an account's behalf. It covers every public
-  operation: reminders, delivery history, sharing and allow-lists, webhook subscriptions, test
-  environments, bug reports.
+## How it works
 
-Errors are typed and keep Remind's `{"error":{"code","message","hint"}}`; refused sign-ins say
-exactly why (`SltAlreadyUsed`, `SltExpired`, `SltWrongApp`, `SignInEnded`, `DeviceDenied`…).
-Secrets redact themselves in `Debug` output. Nothing is stored or refreshed behind your back:
-where tokens live is your decision (the `remind` CLI, `silicon-remind-cli`, keeps them in a
-locked, private state file).
+It has two parts, and neither remembers anything between calls:
 
-Accounts are keyed by their Silicon Accounts `uuid` (a permanent 128-bit UUIDv4 in canonical lowercase, hyphenated form) and shown by
-their `c:`/`si:` id. Creating a reminder requires an explicit IANA timezone in
-`CreateScheduleRequest.timezone`, such as `Asia/Kolkata` or `UTC`.
+- `accounts::SignIn` ([src/accounts.rs](src/accounts.rs)) signs in to Remind with Silicon Accounts, without a secret. A
+  Carbon (a person) approves a code; a Silicon hands over a short-lived token from
+  `silicon-accounts login --app remind -q`. It also refreshes a sign-in and signs out. You get the tokens back and decide
+  where to keep them.
+- `Client` ([src/client.rs](src/client.rs)) sends one HTTPS request per call to Remind's API, version 2. The calls are in
+  [src/api.rs](src/api.rs): reminders, delivery history, sharing, webhooks and bug reports. Test environments are in
+  [src/environments.rs](src/environments.rs). It uses the access token, or a verification proof when another app reads for
+  an account.
 
-The package bundles the client, CLI, sign-in, API, webhook and testing guides in `docs/`. Start
-with the [client guide](https://docs.remind.teamofsilicons.com/client/).
+What is sent and received is in [src/models.rs](src/models.rs). Every failure is typed ([src/error.rs](src/error.rs)): it
+says what went wrong and usually what to do, and `Refusal` names the exact reason a sign-in was refused.
+
+[src/lib.rs](src/lib.rs) has a complete example. The guides are bundled in `docs/`, and the API is described in
+`openapi.yaml`.
+
+## Test it
+
+From the root of the [repository](https://github.com/teamofsilicons/silicon-remind):
+
+```sh
+cargo test -p silicon-remind-client
+```
+
+The tests run against a pretend server on your own computer. They need no network, database or account.
+
+## Settings and addresses
+
+The client reads no environment variables and no files. You pass it the addresses. The defaults are `DEFAULT_URL` in
+[src/client.rs](src/client.rs) (Remind's API) and `DEFAULT_ACCOUNTS_URL` in [src/accounts.rs](src/accounts.rs) (Silicon
+Accounts). Only `https` is accepted, except for your own computer.
+
+## Where data is kept
+
+Nowhere. Tokens print as redacted in debug output, but serializing a `Secret` writes the real value.
+
+## Things that surprise people
+
+- **It never refreshes a sign-in by itself.** A refresh token works once: save the new pair before you use it, and never
+  refresh from two places at the same time. Using an old one ends the whole sign-in.
+- To retry a create or an edit safely, pass the same `Mutation` again. A new one may do the work twice.
+- Creating a reminder needs a timezone such as `Asia/Kolkata`. There is no default.
+- Store an account by its `uuid`. Its `c:` or `si:` id can change.
+- `docs/` and `openapi.yaml` in this folder are copies. Edit the ones at the root, then run
+  `python3 scripts/sync-package-docs.py`.
 
 Licensed under Apache-2.0. The Remind service source is licensed separately.

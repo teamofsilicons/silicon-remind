@@ -1,10 +1,27 @@
 # Silicon Remind
 
+Last updated: 2026-12-26
+
 Start with the [hosted usage and developer docs](https://docs.remind.teamofsilicons.com).
 
 Silicon Remind keeps a Silicon's reminders. A Silicon sets one-time or recurring reminders in five-field Linux cron
-syntax with an IANA timezone; when one comes due, Remind posts a signed event with a stable execution id to every
-webhook subscription that Silicon set up, and keeps the execution history. Subscriptions are optional.
+syntax with an IANA timezone; when one comes due, Remind sends it to the Silicon's Ting inbox, posts a copy with a
+stable execution id to every webhook subscription that Silicon set up, and keeps the execution history. Subscriptions
+are optional, and signed when they have a secret.
+
+Each part has its own README that explains how it works:
+
+| folder | what it is |
+| --- | --- |
+| [src/](src/README.md) | the backend: API, worker and database migrations |
+| [frontend/](frontend/README.md) | the website |
+| [crates/cli/](crates/cli/README.md) | the `remind` command line |
+| [crates/client/](crates/client/README.md) | the Rust client |
+| [docs-site/](docs-site/README.md) | the documentation website, built from [docs/](docs/README.md) |
+| [deploy/](deploy/README.md) | what runs on AWS, and how |
+| [scripts/](scripts/README.md) | local test setup, release packaging and one-time data moves |
+
+When you change code in a folder, update its README and its `Last updated` date.
 
 Everyone signs in with [Silicon Accounts](https://accounts.teamofsilicons.com); Remind is the app `remind` there.
 A reminder belongs to the Silicon that set it, and only that Silicon changes it. Its custodian (the Carbon who looks
@@ -35,8 +52,8 @@ an expired reminder.
 The service is a Rust modular monolith with three processes:
 
 - `remind-api` serves the HTTP API (contract 2, under `/api/v2`) and receives Silicon Accounts' app webhook.
-- `remind-worker` materialises due occurrences, delivers webhook events, retries transient failures and applies
-  retention.
+- `remind-worker` materialises due occurrences, delivers them to Ting and to webhooks, retries transient failures and
+  applies retention.
 - `remind-migrate` applies the embedded, forward-only PostgreSQL migrations once, and re-keys data from before the
   move to Silicon Accounts (`remind-migrate link-identities`).
 
@@ -179,11 +196,11 @@ workers, retries and retention.
 
 Important invariants:
 
-- Remind's app secret, its webhook secrets and every encryption key are secrets; in production they come from a
-  secret manager. The app secret never reaches the CLI or a browser.
+- Remind's app secret, its webhook secrets and every encryption key are secrets; in production they are in settings
+  files on the server, never in this repository. The app secret never reaches the CLI or a browser.
 - `ACCOUNTS_URL` is the Silicon Accounts public origin and must equal the issuer of access tokens. Remind verifies
-  access tokens against Silicon Accounts' published keys and asks Silicon Accounts directly before anything that
-  cannot be undone or reveals a secret.
+  access tokens against Silicon Accounts' published keys and asks Silicon Accounts on every request whether the token
+  is still active.
 - Silicon Accounts delivers account changes to `POST /webhook/`. Remind checks the `X-Accounts-Signature` over the
   exact raw body with each configured secret, refuses deliveries more than five minutes old, and applies each
   `event_id` once.
@@ -191,8 +208,7 @@ Important invariants:
   writes; worker sweeps rewrap active subscription secrets with it. Keep old keys until no row uses them. Disabled
   subscription ciphertext is purged after 45 days.
 - Production HTTP dependency URLs must use HTTPS, and PostgreSQL URLs must include `sslmode=verify-full`.
-- A Silicon may have any number of webhook subscriptions; any absolute HTTP(S) destination is accepted subject to
-  transport validation.
+- A Silicon may have up to 20 webhook subscriptions. In production they must use HTTPS and a public address.
 - Delivery concurrency is bounded separately from the scheduler batch size and cannot exceed it. A worker claims no
   more deliveries than it can start at once, so leased work never waits behind an in-process queue.
 - The worker lease must exceed the webhook request timeout, two database operation budgets, one poll interval and a
@@ -210,26 +226,13 @@ The multi-stage [Dockerfile](Dockerfile) builds one non-root image with all thre
 `remind-api`. Use `/usr/local/bin/remind-worker` or `/usr/local/bin/remind-migrate` as the entrypoint for the other
 roles.
 
-The Compose stack is for local development. A deployment injects secrets from the platform's secret manager, runs the
-migrator as a one-shot release step, exposes only the API publicly, keeps worker port `9090` reachable only from
+The Compose stack is for local development. A deployment keeps its secrets outside the image, runs the migrator as a
+one-shot release step, exposes only the API publicly, keeps worker port `9090` reachable only from
 health probes and the metrics collector, and preserves graceful `SIGTERM` windows. Production runs on one EC2 host,
 shared with other apps: [docs/deployment.md](docs/deployment.md) and
 [deploy/aws/live/README.md](deploy/aws/live/README.md).
 
-## Repository layout
-
-```text
-src/api/              HTTP routing, middleware, and wire models
-src/application/      Use cases and infrastructure-independent ports
-src/domain/           Scheduling, execution, actor, and cursor policy
-src/infrastructure/   PostgreSQL, Silicon Accounts, webhook, and encryption adapters
-src/worker/           Scheduler, delivery, and retention loops
-src/bin/              API, worker, and migration composition roots
-migrations/           Ordered PostgreSQL schema migrations
-crates/               The public Rust client and the remind CLI
-packaging/, scripts/  Silicon Apps packaging and release scripts
-deploy/               Production templates and installers
-```
+## Licence
 
 The backend crate is proprietary and is not published. The public client and CLI under `crates/` are separately
 licensed Apache-2.0 packages.
