@@ -1,0 +1,31 @@
+remind.teamofsilicons.com {
+    encode gzip
+    reverse_proxy 127.0.0.1:8141 {
+        header_up X-Forwarded-For {client_ip}
+    }
+}
+
+docs.remind.teamofsilicons.com {
+    encode gzip
+    header X-Content-Type-Options nosniff
+    header Referrer-Policy no-referrer
+    root * /opt/remind/docs
+    file_server
+}
+
+api.remind.teamofsilicons.com {
+    encode gzip
+    @public path /api/* /health/* /webhook /webhook/
+    handle @public {
+        reverse_proxy 127.0.0.1:8140 {
+            header_up X-Forwarded-For {client_ip}
+        }
+    }
+    handle {
+        respond "Not found" 404
+    }
+}
+
+backend.remind.teamofsilicons.com {
+    respond "The legacy Remind service has been retired." 410
+}
