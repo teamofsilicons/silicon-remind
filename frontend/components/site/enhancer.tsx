@@ -1,14 +1,9 @@
 "use client";
 
 /**
- * The public pages' one behaviour island, as on the store and the developer site (their components/site/enhancer.tsx,
- * cut to what the kit's public pages use). The pages are server-rendered HTML that works without script; this adds,
- * by delegation over the markup, so no part of the page has to hydrate:
- *
- * - copy buttons ([data-copy]): copy the block's code (or data-copy-value) and confirm for a moment;
- * - the menu (#site-menu): close it when one of its links only moves within this page.
- *
- * It renders one visually hidden status line, so a copy is announced to screen readers.
+ * The public pages' one script island. The pages are server-rendered HTML that works without it; this adds, by delegation
+ * over the markup, so no part of the page has to hydrate: copy buttons ([data-copy]), and closing the phone menu when one
+ * of its links only moves within this page. It renders one hidden status line, so a copy is announced.
  */
 import { useEffect, useState } from "react";
 

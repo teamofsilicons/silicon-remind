@@ -3,6 +3,7 @@
  * from the stack's mock sender, as silicon-accounts/web/e2e does), and reading the session the kit holds.
  */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { appConfig } from "../lib/app.config";
 import { seal, unseal } from "../lib/server/seal";
@@ -38,16 +39,16 @@ async function codeFor(to: string, after: number): Promise<string> {
 const atApp = (url: URL | string) => String(url).startsWith(BASE) && !String(url).includes("/auth/");
 
 /**
- * Presses Continue on the email step and returns the code that arrives. The stack is shared by every app's tests and
+ * Asks for a code on the email step and returns the code that arrives. The stack is shared by every app's tests and
  * limits codes per network (30 in 10 minutes): when the page counts down ("Try again in 4:12"), this waits it out,
  * giving the test the time, and asks again.
  */
 async function requestCode(page: Page, email: string): Promise<string> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const after = await lastSeq();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "Send Me a Code", exact: true }).click();
     const codeStep = page.getByRole("group", { name: /^Code from the/ }).first();
-    const waiting = page.getByRole("button", { name: /^Try again in \d+:\d\d$/ });
+    const waiting = page.getByRole("button", { name: /^Try again in \d+:\d\d$/i });
     const outcome = await Promise.race([
       codeStep.waitFor({ timeout: 30_000 }).then(() => "code" as const),
       waiting.waitFor({ timeout: 30_000 }).then(() => "limited" as const),
@@ -57,7 +58,7 @@ async function requestCode(page: Page, email: string): Promise<string> {
     const waitMs = (minutes * 60 + seconds) * 1000;
     test.info().setTimeout(test.info().timeout + waitMs + 60_000);
     console.log(`the shared stack's code limit for this network: waiting ${Math.round(waitMs / 1000)} s before asking again`);
-    await page.getByRole("button", { name: "Continue", exact: true }).waitFor({ timeout: waitMs + 20_000 });
+    await page.getByRole("button", { name: "Send Me a Code", exact: true }).waitFor({ timeout: waitMs + 20_000 });
   }
   throw new Error(`no code could be sent to ${email}: the stack kept refusing (its limit on codes per network)`);
 }
@@ -86,7 +87,7 @@ export async function signInOnHostedPages(page: Page, email: string): Promise<vo
     await page.keyboard.type(code, { delay: 25 });
   }
   // Then: "Create account" for a new address, the app's details page(s), maybe a review page, and back to the app.
-  const next = page.getByRole("button", { name: /^(Create account|Finish setup|Share and continue|Review)$/ });
+  const next = page.getByRole("button", { name: /^(Create account|Finish setup|Share and continue|Review)$/i });
   for (let step = 0; step < 8; step++) {
     const stop = await Promise.race([
       page.waitForURL(atApp, { timeout: 60_000 }).then(() => "app" as const),
@@ -159,6 +160,25 @@ export function watchErrors(page: Page): string[] {
     errors.push(`console: ${text.split("\n")[0]}`);
   });
   return errors;
+}
+
+/**
+ * What axe-core's WCAG 2.2 A and AA rules find on the page at rest (a panel fading in has its text at partial opacity,
+ * which is not what anyone reads). The context needs `bypassCSP`, so its script can be injected.
+ */
+export async function accessibilityProblems(page: Page): Promise<string[]> {
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== "running"), undefined, { timeout: 5_000 }).catch(() => undefined);
+  await page.waitForTimeout(500);
+  await page.addScriptTag({ path: join(process.cwd(), "node_modules", "axe-core", "axe.min.js") });
+  return page.evaluate(async tags => {
+    type Violation = { id: string; impact: string; help: string; nodes: Array<{ target: string[]; failureSummary: string }> };
+    const axe = (window as unknown as { axe: { configure: (spec: object) => void; run: (context: Document, options: object) => Promise<{ violations: Violation[] }> } }).axe;
+    // Two Silicon UI buttons paint their name twice or beside hidden initials (aria-hidden), which this rule reads as
+    // other words. Their names are the words shown: "Hold to archive", "Account menu, Ada".
+    axe.configure({ rules: [{ id: "label-content-name-mismatch", selector: '*:not([popovertarget^="account-menu"]):not([class*="hold-to-confirm"])' }] });
+    const { violations } = await axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] });
+    return violations.map(violation => `${violation.id} (${violation.impact}): ${violation.help}\n${violation.nodes.slice(0, 4).map(node => `    ${node.target.join(" ")}: ${node.failureSummary.replace(/\s+/g, " ")}`).join("\n")}`);
+  }, ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]);
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- */

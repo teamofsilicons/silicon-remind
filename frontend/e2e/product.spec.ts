@@ -9,6 +9,8 @@ import {
   watchErrors,
 } from "./support";
 import { seedSilicon } from "./seed";
+/** Any local address will do: the reminder is archived before it fires. */
+const DESTINATION = "http://127.0.0.1:4183/browser-reminders";
 async function hold(button: Locator) {
   await button.focus();
   await button.press("Space", { delay: 1400 });
@@ -57,7 +59,8 @@ test("Carbon manages real test environments and the key stays sealed", async ({
   expect(service.status()).toBe(200);
   const selected = await service.json();
   expect(selected.name).toBe(name);
-  await hold(row.getByRole("button", { name: /Hold to rotate key/ }));
+  await row.getByRole("button", { name: "Manage", exact: true }).click();
+  await hold(page.getByRole("button", { name: /Hold to rotate key/ }));
   await expect(keyDialog).toBeVisible();
   const rotated = await keyDialog
     .locator("p")
@@ -71,7 +74,7 @@ test("Carbon manages real test environments and the key stays sealed", async ({
   const signedIn = await context.request.get(`${BASE}/auth/session`);
   expect((await signedIn.json()).signed_in).toBe(true);
   await row.getByRole("button", { name: "Refresh selection", exact: true }).click();
-  expect((await context.request.get(`${BASE}/api/schedules`)).status()).toBe(200);
+  await expect.poll(async () => (await context.request.get(`${BASE}/api/schedules`)).status()).toBe(200);
   await page
     .getByRole("button", { name: "Back to Production", exact: true })
     .click();
@@ -79,7 +82,8 @@ test("Carbon manages real test environments and the key stays sealed", async ({
     page.getByText(`Testing · ${name}`, { exact: true }),
   ).toHaveCount(0);
 
-  await hold(row.getByRole("button", { name: /Hold to retire/ }));
+  await row.getByRole("button", { name: "Manage", exact: true }).click();
+  await hold(page.getByRole("button", { name: /Hold to retire/ }));
   await expect(row).toHaveCount(0);
   await page
     .getByRole("checkbox", { name: "Include retired environments" })
@@ -124,9 +128,13 @@ test("Silicon creates, edits, pauses, shares, configures delivery and archives r
   await page
     .getByRole("textbox", { name: "Reminder", exact: true })
     .fill("Remember the browser proof");
-  await page
-    .getByRole("textbox", { name: "Timezone", exact: true })
-    .fill("Asia/Kolkata");
+  // Every day at 9 is the starting plan; a weekly one is picked by day, and the time zone by name.
+  await page.getByRole("combobox", { name: "Repeat" }).click();
+  await page.getByRole("option", { name: "Every week", exact: true }).click();
+  await page.getByRole("button", { name: "Thu", exact: true }).click();
+  await page.getByLabel("Time", { exact: true }).fill("17:30");
+  await page.getByRole("combobox", { name: "Time zone" }).fill("London");
+  await page.getByRole("option", { name: "Europe/London", exact: true }).click();
   await page
     .getByRole("button", { name: "Create reminder", exact: true })
     .click();
@@ -148,14 +156,14 @@ test("Silicon creates, edits, pauses, shares, configures delivery and archives r
   await page
     .getByRole("button", { name: "Pause selected", exact: true })
     .click();
-  await expect(page.getByText("paused", { exact: true })).toBeVisible();
+  await expect(page.getByRole("listitem").getByText("Paused", { exact: true })).toBeVisible();
   await page
     .getByRole("checkbox", { name: "Select Browser proof updated" })
     .check();
   await page
     .getByRole("button", { name: "Resume selected", exact: true })
     .click();
-  await expect(page.getByText("active", { exact: true })).toBeVisible();
+  await expect(page.getByRole("listitem").getByText("Paused", { exact: true })).toHaveCount(0);
   await page.goto("/silicons");
   await page
     .getByRole("textbox", { name: "Account to share with" })
@@ -178,19 +186,18 @@ test("Silicon creates, edits, pauses, shares, configures delivery and archives r
   ).toHaveCount(0);
   await friend.close();
   await page.goto("/webhooks");
+  await page.getByRole("button", { name: "New webhook", exact: true }).click();
   await page
     .getByRole("textbox", { name: "Destination URL" })
-    .fill("http://127.0.0.1:4183/browser-reminders");
+    .fill(DESTINATION);
   await page
     .getByRole("textbox", { name: "Signing secret (optional)" })
     .fill("local-browser-proof-secret");
   await page.getByRole("button", { name: "Add webhook", exact: true }).click();
   await expect(
-    page.getByText("http://127.0.0.1:4183/browser-reminders", { exact: true }),
+    page.getByText(DESTINATION, { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("textbox", { name: "Signing secret (optional)" }),
-  ).toHaveValue("");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.goto("/reminders");
   await page
     .getByRole("button", { name: "Browser proof updated", exact: true })

@@ -1,23 +1,21 @@
 /**
- * A failure shown where it happened, in the service's own words: what went wrong (message) and what to do (hint), with
- * the request id to quote. Pages pass what tryApiFetch() returned, or an ApiError from a query or mutation.
+ * A failure shown where it happened, in the service's own words: what went wrong (message), what to do (hint) and the
+ * request id to quote.
  *
- *   <ErrorAlert error={error} title="Items could not be loaded" action={<Button onClick={refetch}>Try again</Button>} />
+ *   <ErrorAlert error={error} title="Reminders could not be loaded" retry={() => void list.refetch()} />
  */
-import type { ReactNode } from "react";
-import { Alert } from "@/components/silicon-ui/alert/alert";
+import { Alert } from "@teamofsilicons/silicon-ui/alert";
+import { Button } from "@teamofsilicons/silicon-ui/button";
 import type { ApiErrorInit } from "@/lib/errors";
 import { readableTimes } from "@/lib/format";
-import styles from "./error-alert.module.css";
+import styles from "./feedback.module.css";
 
-export function ErrorAlert({ error, title, action }: { error: Pick<ApiErrorInit, "message" | "hint" | "requestId" | "status">; title?: string; action?: ReactNode }) {
+export function ErrorAlert({ error, title, retry }: { error: Pick<ApiErrorInit, "message" | "hint" | "requestId" | "status">; title?: string; retry?: () => void }) {
   return (
-    <Alert tone="danger" title={title ?? (error.status === 0 ? "The service could not be reached" : "That did not work")}>
-      <span className={styles.body}>
-        {readableTimes([error.message, error.hint].filter(Boolean).join(" "))}
-        {error.requestId ? <span className={styles.reference}>Request {error.requestId}</span> : null}
-      </span>
-      {action ? <span className={styles.action}>{action}</span> : null}
+    <Alert className={styles.alert} tone="danger" title={title ?? (error.status === 0 ? "The service could not be reached" : "That did not work")}>
+      {readableTimes([error.message, error.hint].filter(Boolean).join(" "))}
+      {error.requestId ? <span className={styles.reference}>Request {error.requestId}</span> : null}
+      {retry ? <span className={styles.retry}><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></span> : null}
     </Alert>
   );
 }

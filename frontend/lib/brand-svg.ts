@@ -7,9 +7,6 @@
  */
 import { LOGO } from "./app-logo";
 
-export const ICON_PAPER = "#EDE8E0";
-export const ICON_INK = "#181818";
-
 /** The logo, drawn as it is. */
 export function markSvg(): string {
   return LOGO;

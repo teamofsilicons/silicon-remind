@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The ⌘K command palette's registry. The shell registers navigation, theme and account commands; any page can add its
+ * The ⌘K command palette's registry. The shell registers navigation and account commands; any page can add its
  * own while it is mounted:
  *
  *   useRegisterCommands(() => [{ id: "items.create", label: "New item", group: "Items", run: openCreate }], [openCreate]);
@@ -15,7 +15,7 @@ export interface ShellCommand {
   id: string;
   label: string;
   description?: string;
-  /** Group heading in the palette ("Go to", "Appearance", "Items"…). */
+  /** Group heading in the palette ("Go to", "Reminders"…). */
   group?: string;
   keywords?: string[];
   icon?: ReactNode;
@@ -92,7 +92,3 @@ export function setCommandPaletteOpen(next: boolean): void {
   open = next;
   emit();
 }
-
-export const openCommandPalette = () => setCommandPaletteOpen(true);
-export const closeCommandPalette = () => setCommandPaletteOpen(false);
-export const toggleCommandPalette = () => setCommandPaletteOpen(!open);

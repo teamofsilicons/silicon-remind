@@ -1,4 +1,4 @@
-/** GET /manifest.webmanifest: the web app manifest (name, colours, icons from app/icon.tsx and app/apple-icon.tsx). */
+/** GET /manifest.webmanifest: the web app manifest (name, colours, icons from app/icon.svg and app/apple-icon.tsx). */
 import { appConfig } from "@/lib/app.config";
 import { publicResponse } from "@/lib/server/public-response";
 
@@ -10,11 +10,11 @@ export function GET(request: Request) {
     start_url: appConfig.home,
     scope: "/",
     display: "standalone",
-    background_color: "#FFFDF9",
-    theme_color: "#FFFDF9",
+    background_color: "#FCFCFC",
+    theme_color: "#FCFCFC",
     lang: "en",
     icons: [
-      { src: "/icon", type: "image/png", sizes: "512x512" },
+      { src: "/icon.svg", type: "image/svg+xml", sizes: "any" },
       { src: "/apple-icon", type: "image/png", sizes: "180x180" },
     ],
     shortcuts: appConfig.nav.map(item => ({ name: item.label, url: item.href })),

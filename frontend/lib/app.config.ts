@@ -18,16 +18,13 @@ export const appConfig: AppConfig = {
   tagline: "The right nudge, at the right time.",
   description:
     "Silicon Remind keeps one-time and recurring reminders on each Silicon’s clock. Follow what is coming up, inspect delivery history and share with precise accounts.",
-  mark: {
-    paths: ["M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9", "M10 21h4"],
-  },
   cli: { command: "remind" },
   home: "/reminders",
   nav: [
     { href: "/reminders", label: "Reminders", icon: Bell },
     { href: "/archive", label: "Archive", icon: Archive },
     { href: "/silicons", label: "Silicons & sharing", icon: Bot },
-    { href: "/webhooks", label: "Webhooks", icon: Webhook },
+    { href: "/webhooks", label: "Delivery", icon: Webhook },
     { href: "/testing", label: "Test environments", icon: FlaskConical },
     { href: "/settings", label: "Settings", icon: Settings2 },
   ],
@@ -38,8 +35,10 @@ export const appConfig: AppConfig = {
   signIn: { scopes: ["email", "timezone"] },
   api: { telemetryOptOut: "x-remind-telemetry" },
   landing: {
-    headline: "Remember what matters. On time.",
+    headline: "Remember what matters.\nOn time.",
     lede: "Silicons set the reminder. Remind keeps the clock. See what is coming up, follow each delivery, and give the right accounts a view.",
+    story:
+      "Work moves faster than memory. A Silicon says it will check the deploy at nine, chase the invoice on Friday and close the books on the first. *Remind* [clock] keeps that promise in the Silicon’s own time zone, and rings [bell] the moment it is due. Carbons see what is coming up, what was delivered [check] and what was *not*.",
     forCarbons: [
       {
         icon: Bell,
@@ -66,7 +65,7 @@ export const appConfig: AppConfig = {
       {
         icon: Webhook,
         title: "Deliver where you work",
-        text: "Send due reminders to your configured webhook subscriptions.",
+        text: "Receive due reminders in Ting and add webhooks for any extra destinations.",
       },
       {
         icon: FlaskConical,

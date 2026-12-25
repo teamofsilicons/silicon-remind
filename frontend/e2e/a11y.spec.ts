@@ -1,14 +1,10 @@
 /**
- * Accessibility: axe-core's WCAG 2.2 A and AA rules on every page, light and dark, desktop and phone, plus the keyboard
+ * Accessibility: axe-core's WCAG 2.2 A and AA rules on every page, desktop and phone, plus the keyboard
  * path through the shell. A violation fails with the rule, the element and how to fix it. (The CSP is bypassed only so
  * axe's script can be injected.)
  */
-import { join } from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { accountsSession, appConfig, BASE, runAccounts, signIn } from "./support";
-
-const AXE = join(process.cwd(), "node_modules", "axe-core", "axe.min.js");
-const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+import { accessibilityProblems, accountsSession, appConfig, BASE, runAccounts, signIn } from "./support";
 
 test.describe.configure({ mode: "serial" });
 
@@ -16,15 +12,7 @@ let signedIn: BrowserContext;
 
 async function audit(page: Page, label: string) {
   await page.waitForLoadState("networkidle").catch(() => undefined);
-  // Measure the page at rest: a panel fading in has its text at partial opacity, which is not what anyone reads.
-  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== "running"), undefined, { timeout: 5_000 }).catch(() => undefined);
-  await page.waitForTimeout(500);
-  await page.addScriptTag({ path: AXE });
-  const result = await page.evaluate(async tags => {
-    const axe = (window as unknown as { axe: { run: (context: Document, options: object) => Promise<{ violations: Array<{ id: string; impact: string; help: string; nodes: Array<{ target: string[]; failureSummary: string }> }> }> } }).axe;
-    return axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] });
-  }, TAGS);
-  const problems = result.violations.map(violation => `${violation.id} (${violation.impact}): ${violation.help}\n${violation.nodes.slice(0, 4).map(node => `    ${node.target.join(" ")}: ${node.failureSummary.replace(/\s+/g, " ")}`).join("\n")}`);
+  const problems = await accessibilityProblems(page);
   expect(problems, `${label}\n${problems.join("\n")}`).toEqual([]);
 }
 
@@ -43,7 +31,8 @@ test.afterAll(async () => {
   await signedIn?.close();
 });
 
-for (const theme of ["light", "dark"] as const) {
+// The site is light only (e2e/public.spec.ts), so one theme is enough.
+for (const theme of ["light"] as const) {
   for (const mobile of [false, true]) {
     const where = `${theme}, ${mobile ? "phone" : "desktop"}`;
     test(`public pages pass WCAG 2.2 AA (${where})`, async ({ browser }) => {

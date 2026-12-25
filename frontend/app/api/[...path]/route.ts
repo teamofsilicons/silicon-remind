@@ -12,8 +12,8 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { EnvError, serverEnv } from "@/lib/server/env";
-import { forwardRequestHeaders, relayResponseHeaders, upstreamPath } from "@/lib/server/forward";
-import { selectedEnvironment } from "@/lib/server/environment";
+import { forwardRequestHeaders, relayResponseHeaders, serviceUrl, upstreamPath } from "@/lib/server/forward";
+import { selectedEnvironment, usesEnvironment } from "@/lib/server/environment";
 import { freshSession } from "@/lib/server/fresh";
 import { json, misconfigured } from "@/lib/server/responses";
 import { clearSession, clientHeaders, errorBody, readSession, sameOriginProblem, writeSession } from "@/lib/server/session";
@@ -49,10 +49,10 @@ async function handle(request: NextRequest): Promise<NextResponse> {
   const outgoing = forwardRequestHeaders(request.headers, session.at, clientHeaders(request));
   outgoing.set("X-Remind-API-Version", "2");
   const environment = selectedEnvironment(request, session.acct.uuid);
-  if (environment && !/^(test-environments|viewers|allowed-accounts)(\/|$)/.test(path)) outgoing.set("X-Remind-Test-Key", environment.key);
+  if (environment && usesEnvironment(path)) outgoing.set("X-Remind-Test-Key", environment.key);
   let upstream: Response;
   try {
-    upstream = await fetch(`${env.appApiUrl}/${path}${request.nextUrl.search}`, {
+    upstream = await fetch(`${serviceUrl(env.appApiUrl, `/${path}`)}${request.nextUrl.search}`, {
       method,
       headers: outgoing,
       body: hasBody ? request.body : undefined,

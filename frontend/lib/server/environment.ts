@@ -10,14 +10,19 @@ export interface SelectedEnvironment {
 }
 export const environmentCookieName = () =>
   `${secureCookies() ? "__Host-" : ""}remind_environment`;
-export function selectedEnvironment(
-  request: NextRequest,
+export const selectedEnvironment = (request: NextRequest, account: string) =>
+  openEnvironment(request.cookies.get(environmentCookieName())?.value, account);
+
+/** Environment administration and sharing stay in Production, whatever is selected. */
+export const usesEnvironment = (path: string) =>
+  !/^\/?(test-environments|viewers|allowed-accounts)(\/|$)/.test(path);
+
+/** The test environment a cookie holds, if this account chose it. */
+export function openEnvironment(
+  cookie: string | undefined,
   account: string,
 ): SelectedEnvironment | null {
-  const value = unseal<SelectedEnvironment>(
-    request.cookies.get(environmentCookieName())?.value,
-    "remind-environment",
-  );
+  const value = unseal<SelectedEnvironment>(cookie, "remind-environment");
   return value?.v === 1 &&
     value.account === account &&
     typeof value.id === "string" &&

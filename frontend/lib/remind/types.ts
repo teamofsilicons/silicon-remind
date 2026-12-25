@@ -37,7 +37,8 @@ export type Execution = {
   id: string;
   scheduled_for: string;
   status: string;
-  attempts: number;
+  ting_status?: string;
+  webhook_status?: string;
   failure_reason?: string | null;
   delivered_at?: string | null;
   created_at: string;
@@ -73,12 +74,10 @@ export type Subscription = {
   endpoint_url: string;
   updated_at: string;
 };
-export const date = (value: string | null | undefined) =>
-  value
-    ? new Date(value).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })
-    : "—";
+export type Ting = {
+  configured: boolean;
+  simulated: boolean;
+  registered_at: string | null;
+};
 export const accountName = (account: Account | null | undefined) =>
   account?.id || account?.uuid || "Unavailable account";
