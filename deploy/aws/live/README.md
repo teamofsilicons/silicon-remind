@@ -17,9 +17,26 @@ apps. The standalone template and the rollout scripts below describe the old hos
 [Caddyfile.remind](Caddyfile.remind) is Remind's part of `/etc/caddy/Caddyfile` on the shared server, read on
 2026-12-26. It sends the website to local port 8141 and the API to 8140, serves the docs from `/opt/remind/docs`, and
 answers 410 for the retired `backend.remind.teamofsilicons.com`. The file's server-wide options and the other apps'
-sites are left out. The rest of that server's setup is not in this repository.
+sites are left out.
 
-Before you update either stack:
+## Current server
+
+Read on 2026-12-26. Ubuntu 24.04 on ARM64, without Docker. Remind runs as three systemd services, each limited to
+384 MiB of memory:
+
+| service | runs | user | settings file |
+| --- | --- | --- | --- |
+| `remind-api` | `/opt/remind/bin/remind-api` | `remind` | `/etc/remind/api.env` |
+| `remind-worker` | `/opt/remind/bin/remind-worker` | `remind` | `/etc/remind/worker.env` |
+| `remind-web` | `/opt/remind/bin/node server.js` in `/opt/remind/web` | `remind-web` | `/etc/remind/web.env` |
+
+The API and worker binaries are the ones GitHub Actions built from commit `3eb6c89`
+([run 44219028748](https://github.com/teamofsilicons/silicon-remind/actions/runs/44219028748)); their SHA-256 sums match.
+
+Not in this repository: the service definitions, the values in the settings files, and the steps that install a release
+on this server. Which database the settings files name was not checked.
+
+## Before you update either stack
 
 - Compare these files with `production.yaml` and `standalone.yaml`. In October 2026 the load balancer, its firewall,
   the ECS services and the testing database were removed from the production stack. `production.yaml` still
