@@ -1,0 +1,27 @@
+[Unit]
+Description=Silicon Remind (remind-web)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=remind-web
+Group=remind-web
+EnvironmentFile=/etc/remind/web.env
+Environment=PORT=8141 HOSTNAME=127.0.0.1 REFRESH_STATE_PATH=/var/lib/remind-browser-sessions/state.sqlite
+WorkingDirectory=/opt/remind/web
+ReadWritePaths=/var/lib/remind-browser-sessions
+CacheDirectory=remind-web
+ExecStart=/opt/remind/bin/node server.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=40
+UMask=0077
+MemoryMax=384M
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+IPAddressDeny=169.254.169.254/32 fd00:ec2::254/128
+[Install]
+WantedBy=multi-user.target

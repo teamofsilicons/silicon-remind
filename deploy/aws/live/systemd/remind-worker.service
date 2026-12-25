@@ -1,0 +1,23 @@
+[Unit]
+Description=Silicon Remind (remind-worker)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=remind
+Group=remind
+EnvironmentFile=/etc/remind/worker.env
+ExecStart=/opt/remind/bin/remind-worker
+Restart=always
+RestartSec=3
+TimeoutStopSec=40
+UMask=0077
+MemoryMax=384M
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+IPAddressDeny=169.254.169.254/32 fd00:ec2::254/128
+[Install]
+WantedBy=multi-user.target
