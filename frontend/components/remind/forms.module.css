@@ -1,0 +1,18 @@
+/* The small forms of the workspace pages. */
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
+.inline { display: flex; align-items: start; gap: var(--space-related); }
+.inline > :first-child { flex: 1; }
+/* Level with the field, which starts under its label. */
+.inline > :last-child { margin-top: calc(var(--text-sm) * var(--leading-body) + var(--space-related)); }
+.end { justify-self: end; }
+.buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-related); }
+.muted { color: var(--text-secondary); }
+.chooser { max-width: 20rem; margin-top: var(--space-section); }
+.key { padding: var(--space-inset); border-radius: var(--radius-container); background: var(--surface-muted); font-family: var(--font-mono); font-size: var(--text-sm); letter-spacing: 0; overflow-wrap: anywhere; }
+@media (max-width: 479px) {
+  .inline { flex-direction: column; align-items: stretch; }
+  .inline > :last-child { margin-top: 0; }
+}
+.wide { --dialog-width: 560px; }
+/* The checkbox keeps room for its hover fill; its box still starts at the column. */
+.flush { margin-inline-start: calc(var(--space-related) * -1); }

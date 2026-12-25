@@ -1,71 +1,42 @@
-/* Layout primitives for account pages. One page container per page; everything inside fills its column. */
+.page { display: grid; width: 100%; max-width: calc(var(--page-narrow) + 2 * var(--gutter)); margin-inline: auto; padding: var(--space-section) var(--gutter) var(--page-end); align-content: start; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
+.lead { max-width: 70ch; color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
 
-.page {
-  width: 100%;
-  max-width: var(--page-max);
-  min-width: 0;
-  margin-inline: auto;
-  padding: clamp(8px, 2vw, 24px) var(--gutter) var(--dock-clearance);
-  display: grid;
-  align-content: start;
-  gap: clamp(32px, 4vw, 48px);
-}
-.page > * { min-width: 0; }
-/* Narrow pages keep the container's left edge (heading, cards and the brand line up) and narrow their column only. */
-.page[data-width="narrow"] > * { max-width: var(--page-narrow); }
-.page[data-width="reading"] > * { max-width: 880px; }
+.section { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--space-related); margin-top: var(--space-section); }
+.lead + .section, .section:first-child { margin-top: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-related) var(--space-inset); }
+.headText { display: grid; min-width: 0; gap: var(--space-tight); }
+.head h2 { display: flex; align-items: center; gap: var(--space-related); color: var(--foreground); font: var(--h2); letter-spacing: var(--h2-tracking); }
+.head p { max-width: 70ch; color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
 
-/* Page header: the one h1, in the display serif, with an optional line of context and actions. */
-.header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-4) var(--space-6); }
-.headerText { display: grid; min-width: 0; gap: var(--space-3); }
-.title { margin: 0; color: var(--accent-ink); font-family: var(--font-serif); font-size: clamp(2rem, 1.6rem + 1.6vw, 2.625rem); font-weight: 400; letter-spacing: -.01em; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
-.header[data-size="entity"] .title { font-size: clamp(var(--text-2xl), 3.2vw, 2.5rem); line-height: 1.08; }
-.description { max-width: 62ch; margin: 0; color: var(--text-secondary); font-size: var(--text-base); line-height: var(--leading-body); text-wrap: pretty; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); }
-.back { display: inline-flex; width: fit-content; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); color: var(--text-secondary); font-size: var(--text-sm); text-decoration: none; transition: color var(--duration-fast) var(--ease-standard); }
-.back:hover, .back:focus-visible { color: var(--foreground); }
-@media (max-width: 640px) {
-  .header { grid-template-columns: minmax(0, 1fr); align-items: start; }
-  .actions { justify-content: flex-start; }
-}
-
-/* Sections inside a page. */
-.section { display: grid; min-width: 0; gap: var(--space-4); }
-.sectionHeader { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-2) var(--space-4); }
-.sectionText { display: grid; min-width: 0; gap: var(--space-1); }
-.sectionTitle { margin: 0; color: var(--foreground); font-family: var(--font-serif); font-size: 1.375rem; font-weight: 400; letter-spacing: -.005em; line-height: 1.3; }
-.sectionDescription { max-width: 62ch; margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: var(--leading-body); }
-
-.stack { display: flex; min-width: 0; flex-direction: column; }
-.cluster { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; }
-.grid { display: grid; min-width: 0; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--grid-min, 260px)), 1fr)); }
-.stack > *, .cluster > *, .grid > * { min-width: 0; }
-
-/* A bordered squircle surface for one region of content. Never nest surfaces. */
-.surface { --sq-r: var(--radius-surface); --sq-fill: var(--surface); --sq-stroke: var(--border); position: relative; min-width: 0; border: 1px solid var(--sq-stroke); background: var(--sq-fill); padding: var(--space-6); }
-.surface[data-padding="none"] { padding: 0; }
-.surface[data-padding="sm"] { padding: var(--space-4); }
-@media (max-width: 480px) { .surface { padding: var(--space-5); } }
-
-/* Settings: one bordered group per section, rows divided by hairlines (Arc composition). */
-.group { --sq-r: var(--radius-panel); --sq-fill: var(--surface); --sq-stroke: var(--border); position: relative; min-width: 0; border: 1px solid var(--sq-stroke); background: var(--sq-fill); }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3) var(--space-6); min-height: 64px; padding: var(--space-4) var(--space-5); }
+.rows, .box, .loading { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface); }
+.rows { display: grid; grid-template-columns: minmax(0, 1fr); }
+.row { position: relative; display: flex; min-width: 0; min-height: 52px; align-items: center; gap: var(--space-group); padding: var(--space-related) var(--space-group); }
 .row + .row { border-top: 1px solid var(--border-subtle); }
-.rowText { display: grid; min-width: 0; gap: 2px; }
-.rowLabel { color: var(--foreground); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); overflow-wrap: anywhere; }
-.rowDescription { color: var(--text-secondary); font-size: var(--text-sm); line-height: var(--leading-body); overflow-wrap: anywhere; }
-.rowControl { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-@media (max-width: 560px) {
-  .row:not([data-inline]) { grid-template-columns: minmax(0, 1fr); }
-  .row:not([data-inline]) .rowControl { justify-content: flex-start; }
+.text { display: grid; min-width: 0; flex: 1; }
+.title, .detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title { color: var(--foreground); font: var(--body); letter-spacing: var(--body-tracking); }
+.title :is(h2, h3) { overflow: hidden; font: inherit; letter-spacing: inherit; text-overflow: ellipsis; }
+.detail { color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
+.actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--space-related); }
+.tile { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: var(--radius-control); background: var(--surface-muted); color: var(--text-secondary); }
+.tile svg { width: 16px; height: 16px; }
+
+.box { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); padding: var(--space-inset); font: var(--small); letter-spacing: var(--small-tracking); }
+.facts { display: grid; font: var(--small); letter-spacing: var(--small-tracking); }
+.facts > div { display: flex; justify-content: space-between; gap: var(--space-inset); padding-block: var(--space-related); }
+.facts > div + div { border-top: 1px solid var(--border-subtle); }
+.facts dt { color: var(--text-secondary); }
+.facts dd { max-width: 70%; overflow-wrap: break-word; color: var(--foreground); text-align: end; }
+
+.loading > span:not(:global(.sr-only)) { display: block; height: 52px; padding: 14px var(--space-group); }
+.loading > span + span:not(:first-of-type) { border-top: 1px solid var(--border-subtle); }
+.loading > span:not(:global(.sr-only))::before { display: block; width: min(70%, 28rem); height: 100%; border-radius: var(--radius-control); background: var(--surface-muted); content: ""; animation: breathe 1.6s var(--ease-standard) infinite alternate; }
+.loading > span:nth-child(odd)::before { width: min(52%, 20rem); }
+@keyframes breathe { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .loading > span::before { animation: none; } }
+
+@media (max-width: 639px) {
+  .row[data-wide] { flex-wrap: wrap; }
+  .row[data-wide] .text { flex-basis: calc(100% - 60px); }
+  .row[data-wide] .actions { width: 100%; flex-wrap: wrap; justify-content: flex-start; }
 }
-
-/* Label and value pairs with hairlines between them. */
-.list { display: grid; min-width: 0; margin: 0; }
-.item { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr); gap: var(--space-4); padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); font-size: var(--text-sm); line-height: var(--leading-body); }
-.item:first-child { border-top: 0; }
-.item dt { color: var(--text-secondary); }
-.item dd { min-width: 0; margin: 0; color: var(--foreground); overflow-wrap: anywhere; }
-@media (max-width: 480px) { .item { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); } }
-
-@media (prefers-reduced-motion: reduce) { .back { transition: none; } }

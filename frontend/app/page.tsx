@@ -1,6 +1,6 @@
 /**
  * /: the app's public landing page (components/landing). A signed-in browser never sees it: proxy.ts sends it on to the
- * workspace (appConfig.home). Server-rendered; its only script is the theme switch and the copy buttons.
+ * workspace (appConfig.home). Server-rendered; its only script is the copy button.
  */
 import type { Metadata } from "next";
 import { headers } from "next/headers";
@@ -41,7 +41,7 @@ export default async function Page() {
   };
   return (
     <>
-      <SiteHeader path="/" signedIn={session !== null} />
+      <SiteHeader signedIn={session !== null} />
       <main id="main" tabIndex={-1}>
         <LandingPage signedIn={session !== null} />
       </main>

@@ -1,6 +1,9 @@
-/** While a workspace page loads: its header and regions in their final positions (Silicon UI: skeletons, never a spinner). */
-import { PageSkeleton } from "@/components/foundation/feedback/page-skeleton";
+"use client";
+/** While a workspace page loads: its title bar and rows in their final places. */
+import { usePathname } from "next/navigation";
+import { LoadingRows, Page } from "@/components/foundation/layout/layout";
+import { navItemFor } from "@/lib/navigation";
 
 export default function Loading() {
-  return <PageSkeleton />;
+  return <Page title={navItemFor(usePathname())?.label ?? "Loading"}><LoadingRows rows={5} /></Page>;
 }

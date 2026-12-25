@@ -1,5 +1,3 @@
-/* The app's mark: the bare glyph in ink beside the name in the pixel face, as on Silicon Writings and Silicon Apps. */
-.mark { display: inline-grid; width: var(--mark-size, 22px); height: var(--mark-size, 22px); flex: none; place-items: center; color: var(--foreground); }
-.mark svg { display: block; }
-.wordmark { display: inline-flex; min-width: 0; align-items: center; gap: 9px; color: var(--foreground); font-family: var(--font-pixel); font-size: 1.0625rem; letter-spacing: 0; }
-.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wordmark { display: inline-flex; min-width: 0; align-items: center; gap: var(--space-related); color: var(--foreground); font: var(--weight-medium) var(--text-base)/var(--leading-body) var(--font-body); letter-spacing: var(--tracking-body); white-space: nowrap; }
+.wordmark svg { flex: none; }
+.wordmark b { color: var(--text-muted); font-weight: inherit; }

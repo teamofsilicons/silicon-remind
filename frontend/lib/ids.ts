@@ -31,5 +31,3 @@ export function parseAccountId(input: string): IdCheck {
   }
   return { ok: true, value: { id: `${prefix}:${handle}`, kind: prefix === "c" ? "carbon" : "silicon", handle } };
 }
-
-export const isAccountId = (input: string) => parseAccountId(input).ok;

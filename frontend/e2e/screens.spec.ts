@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
+  accessibilityProblems,
   BASE,
   putSession,
   runAccounts,
@@ -18,8 +18,10 @@ test.beforeAll(async () => {
     ["Review the launch checklist with c:ada", "0 9 * * 1-5", "Asia/Kolkata"],
     ["Send the weekly release notes", "30 16 * * 5", "Europe/London"],
     ["Check the overnight delivery report", "0 8 * * *", "America/New_York"],
+    ["Drink water", "*/20 * * * *", "Asia/Kolkata"],
+    ["Close the books for the month, reconcile every open invoice and send the summary to everyone who asked for it last time", "0 10 1 * *", "Asia/Kolkata"],
   ]) {
-    const response = await fetch("http://127.0.0.1:4181/api/v2/schedules", {
+    const response = await fetch(`${process.env.APP_API_URL}/schedules`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${silicon.tokens.access_token}`,
@@ -33,7 +35,8 @@ test.beforeAll(async () => {
   }
 });
 
-for (const theme of ["light", "dark"] as const) {
+// The site is light only (e2e/public.spec.ts), so one theme is captured.
+for (const theme of ["light"] as const) {
   for (const mobile of [false, true]) {
     test(`real product screens ${theme} ${mobile ? "phone" : "desktop"}`, async ({
       browser,
@@ -76,43 +79,12 @@ for (const theme of ["light", "dark"] as const) {
             ),
           )
           .toBe(true);
-        await page.addScriptTag({
-          path: join(process.cwd(), "node_modules/axe-core/axe.min.js"),
-        });
-        const violations = await page.evaluate(async () => {
-          const axe = (
-            window as unknown as {
-              axe: {
-                run: (
-                  node: Document,
-                  options: object,
-                ) => Promise<{
-                  violations: Array<{ id: string; nodes: unknown[] }>;
-                }>;
-              };
-            }
-          ).axe;
-          return (
-            await axe.run(document, {
-              runOnly: {
-                type: "tag",
-                values: [
-                  "wcag2a",
-                  "wcag2aa",
-                  "wcag21a",
-                  "wcag21aa",
-                  "wcag22aa",
-                ],
-              },
-            })
-          ).violations;
-        });
-        expect(violations, name).toEqual([]);
+        expect(await accessibilityProblems(page), name).toEqual([]);
         const dialog = page.getByRole("dialog");
         const modal = await dialog.count() > 0;
         if (modal) {
           await expect(dialog).toHaveCSS("opacity", "1");
-          await page.getByRole("button", { name: "Close dialog", exact: true }).focus();
+          await page.getByRole("button", { name: /^Close (dialog|drawer)$/ }).focus({ timeout: 5_000 });
           const box = await dialog.boundingBox();
           expect(box).not.toBeNull();
           expect(box!.y).toBeGreaterThanOrEqual(0);
@@ -123,8 +95,11 @@ for (const theme of ["light", "dark"] as const) {
           fullPage: !modal,
         });
       }
+      await page.goto("/");
+      await capture("landing");
       for (const path of [
         "reminders",
+        "archive",
         "silicons",
         "webhooks",
         "testing",

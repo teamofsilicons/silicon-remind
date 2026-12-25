@@ -67,13 +67,9 @@ const nextConfig: NextConfig = {
   // `next dev` answers its dev assets to localhost only by default; a local stack is also opened on 127.0.0.1.
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   experimental: {
+    // Going back to a section within half a minute shows it at once; the query cache still refreshes it behind.
+    staleTimes: { dynamic: 30 },
     ...(distDir === ".next" ? {} : { turbopackFileSystemCacheForBuild: false }),
-  },
-  async headers() {
-    return [
-      // The font files never change in place (a new cut gets a new name).
-      { source: "/fonts/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
-    ];
   },
 };
 

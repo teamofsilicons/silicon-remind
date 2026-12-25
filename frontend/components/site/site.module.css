@@ -1,78 +1,29 @@
-/*
- * The public pages' header and footer, as on Silicon Writings, Silicon Apps and Silicon Accounts: a calm sticky bar with
- * the wordmark (components/foundation/brand), a quiet link and Sign in on the right, and one quiet footer line. Every
- * rounded surface is a squircle.
- */
+/* The public pages' header and footer, with Silicon Accounts' own measures (its reading-nav). */
+.header { position: sticky; z-index: var(--layer-sticky); top: 0; padding: max(clamp(var(--space-inset), 2.75svh, var(--space-block)), env(safe-area-inset-top, 0px)) clamp(var(--space-inset), 5vw - 1.5rem, 4rem) 0; background: var(--surface); }
+/* The page fades out under the bar instead of meeting an edge. */
+.header::after { position: absolute; z-index: -1; inset: 100% 0 auto; height: 2.5rem; background: linear-gradient(to top, transparent, color-mix(in srgb, var(--surface) 10%, transparent) 20%, color-mix(in srgb, var(--surface) 90%, transparent) 80%, var(--surface)); content: ""; pointer-events: none; }
+.bar { display: grid; align-items: center; grid-template-columns: 1fr max-content 1fr; gap: var(--space-group); }
+.brand { display: flex; min-height: var(--control-height-md); align-items: center; justify-self: start; border-radius: var(--radius-control); text-decoration: none; }
+.end { display: flex; align-items: center; justify-self: end; gap: var(--space-related); }
 
-/* Header ----------------------------------------------------------------------------------------------------------- */
-.header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  background: color-mix(in oklab, var(--background) 82%, transparent);
-  -webkit-backdrop-filter: saturate(1.4) blur(14px);
-  backdrop-filter: saturate(1.4) blur(14px);
-}
-.bar {
-  display: flex;
-  height: var(--site-header-height, 64px);
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0 clamp(16px, 2.4vw, 28px);
-}
+.group { display: flex; gap: var(--space-tight); padding: var(--space-hair); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); }
+.group a { display: flex; min-height: var(--control-height-sm); align-items: center; padding-inline: var(--space-group); border-radius: calc(var(--radius-control) - var(--space-hair)); color: var(--text-secondary); font: var(--label); letter-spacing: var(--label-tracking); text-decoration: none; white-space: nowrap; transition: color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard); }
+@media (hover: hover) and (pointer: fine) { .group a:hover { background: color-mix(in oklab, var(--foreground) 5%, transparent); color: var(--foreground); } }
 
-/* The padding (taken back by the negative margin) gives keyboard focus a soft fill to show in. */
-.brand {
-  --sq-r: 10px;
-  --sq-fill: transparent;
-  display: inline-flex;
-  min-width: 0;
-  flex: none;
-  align-items: center;
-  margin: -6px 0 -6px -8px;
-  padding: 6px 8px;
-  background: var(--sq-fill);
-  color: var(--foreground);
-  text-decoration: none;
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-.brand:hover { color: var(--foreground); }
-.brand:focus-visible { --sq-fill: var(--surface-muted); color: var(--foreground); }
+.toggle { display: none; width: var(--control-height-lg); height: var(--control-height-lg); place-items: center; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-muted); color: var(--foreground); cursor: pointer; }
+.menu { inset: auto; top: 76px; right: clamp(var(--space-inset), 5vw - 1.5rem, 4rem); min-width: 14rem; margin: 0; padding: var(--space-tight); border: 1px solid var(--border); border-radius: var(--radius-overlay); background: var(--surface-raised); box-shadow: var(--shadow-floating); }
+.menu a { display: flex; min-height: 44px; align-items: center; padding-inline: var(--space-group); border-radius: var(--radius-control); color: var(--foreground); font: var(--body); text-decoration: none; }
+.menu a:active { background: var(--surface-muted); }
 
-.actions { display: flex; flex: none; align-items: center; gap: var(--space-2); margin-left: auto; }
-.navLink {
-  --sq-r: 8px;
-  --sq-fill: transparent;
-  display: inline-flex;
-  height: 32px;
-  align-items: center;
-  padding: 0 10px;
-  background: var(--sq-fill);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
-}
-.navLink:hover, .navLink:focus-visible { --sq-fill: var(--surface-muted); color: var(--foreground); }
-.navExternal { margin-left: 3px; color: var(--text-muted); }
-.account { flex: none; }
+.footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-group) var(--space-block); padding: var(--space-block) clamp(var(--space-inset), 5vw - 1.5rem, 4rem) calc(var(--space-block) + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border-subtle); color: var(--text-secondary); font: var(--small); letter-spacing: var(--small-tracking); }
+.footer nav { display: flex; flex-wrap: wrap; gap: var(--space-tight) var(--space-block); }
+.footer a { padding-block: var(--space-tight); color: inherit; text-decoration: none; }
+.footer a:hover { color: var(--foreground); text-decoration: underline; }
 
-/* Footer ----------------------------------------------------------------------------------------------------------- */
-.footer { border-top: 1px solid var(--border-subtle); background: var(--background); }
-.footerInner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 28px; padding: 28px clamp(16px, 2.4vw, 28px); }
-.copyright { margin: 0; color: var(--text-muted); font-family: var(--font-pixel); font-size: .8125rem; }
-.footerLinks { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding: 0; list-style: none; }
-/* The padding keeps each link a 24 px tall target without moving the line. */
-.footerLink { display: inline-block; padding: 2px 0; color: var(--text-secondary); font-size: var(--text-sm); text-decoration: none; transition: color var(--duration-fast) var(--ease-standard); }
-.footerLink:hover, .footerLink:focus-visible { color: var(--foreground); text-decoration: underline; text-underline-offset: .22em; }
-.footerInner > nav { margin-left: auto; }
-
-@media (max-width: 719px) {
-  .footerInner { flex-direction: column; align-items: flex-start; }
-  .footerInner > nav { margin-left: 0; }
+@media (width < 52rem) {
+  .bar { grid-template-columns: 1fr max-content; }
+  .group { display: none; }
+  .toggle { display: grid; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .brand, .navLink, .footerLink { transition: none; }
-}
+@media (min-width: 52rem) { .menu { display: none; } }
+@media (prefers-reduced-motion: reduce) { .group a { transition: none; } }

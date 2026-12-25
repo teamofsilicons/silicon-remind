@@ -48,9 +48,6 @@ export function queryString(query: Record<string, QueryValue> | undefined): stri
   return text ? `?${text}` : "";
 }
 
-/** Encodes one path segment (ids such as `c:ada`). */
-export const seg = (value: string | number): string => encodeURIComponent(String(value));
-
 async function readBody(response: Response): Promise<unknown> {
   if (response.status === 204 || response.status === 205) return null;
   const text = await response.text();

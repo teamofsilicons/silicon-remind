@@ -1,0 +1,30 @@
+.toolbar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-group); }
+.silicon { display: flex; min-width: min(100%, 15rem); align-items: end; gap: var(--space-related); }
+.silicon > :first-child { flex: 1; }
+.selection { position: sticky; z-index: 2; top: calc(var(--top-height, 0px) + 56px); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-related); padding: var(--space-related) var(--space-group); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface); box-shadow: var(--shadow-raised); font: var(--label); letter-spacing: var(--label-tracking); }
+.selection > span { flex: 1; }
+/* The reminder's own words open it, and so does the rest of its row; the checkbox stays above. */
+.open { max-width: 100%; overflow: hidden; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; text-align: start; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.open::after { position: absolute; inset: 0; content: ""; transition: background-color var(--duration-fast) var(--ease-standard); }
+@media (hover: hover) and (pointer: fine) { .open:hover::after { background: color-mix(in oklab, var(--foreground) 3%, transparent); } }
+.open:focus-visible { outline: none !important; }
+.open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-container); }
+@media (max-width: 639px) { .open { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } }
+.check { position: relative; z-index: 1; }
+.time { min-width: 4.5rem; color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.partial { color: var(--text-secondary); font: var(--small); text-align: center; }
+
+.words { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--body); letter-spacing: var(--body-tracking); }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-section); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-related); }
+.heading { margin-top: var(--space-related); font: var(--h3); letter-spacing: var(--h3-tracking); }
+.muted { color: var(--text-secondary); }
+.failure { color: var(--danger); overflow-wrap: anywhere; }
+
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
+.pair { display: grid; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-section) var(--space-group); }
+.field { display: grid; gap: var(--space-related); }
+.label { color: var(--foreground); font: var(--label); letter-spacing: var(--label-tracking); }
+.problem { color: var(--danger); font: var(--small); }
+.submit { display: flex; justify-content: flex-end; gap: var(--space-related); }
+.editor { --dialog-width: 520px; }
