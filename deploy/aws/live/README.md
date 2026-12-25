@@ -12,8 +12,12 @@ Neither matched any version of
 
 **The host has moved.** The EC2 instance of `silicon-remind-standalone` was terminated on 2026-12-25. The stack still
 exists in AWS, without its instance. Remind's public names now point to another server, which it shares with other
-apps. That server's setup, including its Caddyfile, is not in this repository, so the standalone template and the
-rollout scripts below describe the old host.
+apps. The standalone template and the rollout scripts below describe the old host.
+
+[Caddyfile.remind](Caddyfile.remind) is Remind's part of `/etc/caddy/Caddyfile` on the shared server, read on
+2026-12-26. It sends the website to local port 8141 and the API to 8140, serves the docs from `/opt/remind/docs`, and
+answers 410 for the retired `backend.remind.teamofsilicons.com`. The file's server-wide options and the other apps'
+sites are left out. The rest of that server's setup is not in this repository.
 
 Before you update either stack:
 
