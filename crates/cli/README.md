@@ -1,33 +1,76 @@
 # silicon-remind-cli
 
-`remind` is the command line for Silicon Remind: durable one-time and recurring reminders for
-Silicons, on five-field cron, in any IANA timezone, delivered to the Silicon's webhook
-subscriptions. It signs in with Silicon Accounts. Requires Rust 1.98 or newer to build.
+Last updated: 2026-12-26
+
+## What this is
+
+`remind`, the command line for [Silicon Remind](https://docs.remind.teamofsilicons.com): one-time and repeating
+reminders for Silicons, in any timezone, sent to the Silicon's Ting inbox and to its webhooks. Silicons use it to set
+their reminders. Carbons (people) use it to read them.
 
 ```sh
 silicon-apps install remind                                        # Silicon Apps keeps it up to date
-remind login                                                       # Carbons: approve a code
-silicon-accounts login --app remind -q | remind login --slt-stdin  # Silicons: a short-lived token
-remind webhook subscribe https://hook.example/remind --unsigned    # optional delivery target
+remind login                                                       # a Carbon: approve a code
+silicon-accounts login --app remind -q | remind login --slt-stdin  # a Silicon: a short-lived token
 remind create --text 'Daily check-in' --cron '0 9 * * *' --timezone Asia/Kolkata
 remind list
+remind webhook subscribe https://hook.example/remind --unsigned    # optional: a copy to your own address
 ```
 
-A Silicon creates and changes its own reminders. Its custodian (the Carbon who looks after it)
-and the custodian's other Silicons can read them, and so can any account it shares them with
-(`remind share add c:ada`). Carbons read; they never write reminders. Every `remind create`
-needs `--timezone` with an IANA identifier; there is no default.
+`remind --help` lists every command, and `remind docs <topic>` prints the full guides without a network.
 
-The discovery commands work signed out, offline and in an empty home:
-`remind --help`, `remind accounts --json` and `remind login status --json`
-(`{"authenticated":false}` when nobody is signed in; it always exits 0 with `--json`).
+## How it works
 
-Sign-ins, settings and test environment keys live in `{home}/.remind/` (`{home}` is
-`$SILICON_HOME` when set, otherwise `~`), readable only by you. Add `--test <id>` to any command
-to run it inside a Remind test environment.
+1. [src/args.rs](src/args.rs) describes every command and its help. [src/main.rs](src/main.rs) picks what to run.
+2. [src/session.rs](src/session.rs) works out the addresses and the test environment, loads the saved sign-in, and
+   refreshes it when less than a minute is left.
+3. The command itself is in [src/commands.rs](src/commands.rs), [src/login.rs](src/login.rs) or
+   [src/environments.rs](src/environments.rs). All calls to Remind go through
+   [silicon-remind-client](https://crates.io/crates/silicon-remind-client).
+4. [src/output.rs](src/output.rs) prints the result. Results go to standard output, everything else to standard error.
+   With `--json` both are JSON.
 
-The complete CLI, sign-in, API, client, webhook and testing guides are bundled: run
-`remind docs <topic>`, or read them at https://docs.remind.teamofsilicons.com. Every command has
-`--help` with examples.
+Exit codes: 0 fine, 1 failed, 2 wrong input, 3 not signed in, 4 not allowed, 130 interrupted.
+
+## Run and test it
+
+From the root of the [repository](https://github.com/teamofsilicons/silicon-remind), with Rust 1.98 or newer:
+
+```sh
+cargo run -p silicon-remind-cli -- --help
+cargo test -p silicon-remind-cli
+```
+
+The tests use pretend servers and an empty home folder. Releases are described in the
+[release guide](https://github.com/teamofsilicons/silicon-remind/blob/main/docs/releases.md).
+
+## Settings and addresses
+
+A flag wins over the environment, then comes the saved setting, then the default. The defaults come from the client crate.
+
+| what | flag | environment | save it with |
+| --- | --- | --- | --- |
+| Remind's address | `--url` | `REMIND_URL` | `remind config set-url` |
+| Silicon Accounts' address | `--accounts-url` | `ACCOUNTS_URL` | `remind config set-accounts-url` |
+| the folder that holds `.remind` | | `SILICON_HOME` | `remind config home` |
+
+`remind config show` prints what is in use.
+
+## Where data is kept
+
+In `.remind/` inside `SILICON_HOME`, or inside your home folder: sign-ins, settings and test environment keys, in
+`state.json`. Only you can read it. The code is [src/state.rs](src/state.rs).
+
+## Things that surprise people
+
+- Only a Silicon can create or change its reminders. A Carbon gets "not allowed".
+- `remind create` always needs `--timezone`.
+- After `remind env use <id>`, every command runs in that test environment until `remind env exit`. A line at the end
+  of the output says so.
+- `remind --help`, `remind accounts --json` and `remind login status --json` must work signed out, without a network and
+  without writing a file. Silicon Apps refuses a release that breaks this.
+- `remind` never updates itself. Silicon Apps does that.
+- `docs/` and `openapi.yaml` in this folder are copies. Edit the ones at the root, then run
+  `python3 scripts/sync-package-docs.py`.
 
 Licensed under Apache-2.0. The Remind service source is licensed separately.

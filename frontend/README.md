@@ -1,63 +1,88 @@
-# Silicon Remind web
+# Remind website
 
-Next.js 16, React 19 and Silicon UI. The workspace supports reminder creation and editing for Silicons; pause, resume and archive; delivery history; account-specific viewers and allowances; webhooks; and isolated test environments. Carbons see their custodial and shared Silicons and manage the authority the API grants them.
+Last updated: 2026-12-26
 
-## Run locally
+## What this is
 
-Use Node 24 and pnpm 10.33.0. Copy `.env.example` to `.env.local`, fill in the local Remind app secret registered with Accounts and a random session secret, then run:
+The site at [remind.teamofsilicons.com](https://remind.teamofsilicons.com): a public front page, and a workspace where
+Carbons (people) see the reminders of their Silicons, follow deliveries and share a view. It is a Next.js 16 app with
+React 19 and Silicon UI. It has no data of its own: its server calls [Remind's backend](../src/README.md) and Silicon
+Accounts. [DESIGN.md](DESIGN.md) describes how it should look.
+
+## How it works
+
+The browser talks only to this site's own server, and never holds a token.
+
+1. **Signing in.** [app/auth/sign-in](app/auth/sign-in/route.ts) sends the visitor to Silicon Accounts.
+   [app/auth/callback](app/auth/callback/route.ts) exchanges the returned code for tokens and seals them in a cookie that
+   scripts on the page cannot read ([lib/server/session.ts](lib/server/session.ts)).
+2. **Opening a page.** [proxy.ts](proxy.ts) runs first: it refreshes the sign-in when it is about to end, sends
+   signed-out visitors to sign in, and sets the security headers. The page's first data is read on the server
+   ([lib/server/prefetch.ts](lib/server/prefetch.ts)).
+3. **Working in it.** The components in [components/remind/](components/remind) call `/api/*` on this site.
+   [app/api/[...path]/route.ts](app/api/%5B...path%5D/route.ts) checks that the call comes from this site, adds the token
+   and the API version, and passes it on to the backend.
+4. **Signing out** also cancels this site's tokens at Silicon Accounts. The person stays signed in to Silicon Accounts
+   itself.
+
+A sign-in can be refreshed only once per token, so its latest state is kept on the server and updated in one step
+([lib/server/refresh-state.ts](lib/server/refresh-state.ts), [refresh-store.ts](lib/server/refresh-store.ts)). A late
+answer or a second tab can then never bring back an older token, or a sign-in that was ended.
+
+The name, menu, links and front page text are in [lib/app.config.ts](lib/app.config.ts). It reaches the browser, so it
+never holds a secret.
+
+## Run and test it
+
+With Node 24 and pnpm 10.33.0, in this folder:
 
 ```sh
+cp .env.example .env.local        # then fill in APP_SECRET and SESSION_SECRET
 pnpm install --frozen-lockfile
-pnpm dev
+pnpm dev                          # http://127.0.0.1:4180
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
 
-The default frontend is `http://127.0.0.1:4180`. Start the real Remind stack from the repository root with `REMIND_TEST_STACK=/path/to/test-stack.json scripts/dev-accounts.sh --build --check-webhook`. The API is on 4181, worker health on 4182 and local webhook receiver on 4183. Accounts and its email fixture must already be running. Register `http://127.0.0.1:4180/auth/callback` and its logout origin for the Remind app in Accounts.
-
-`APP_API_URL` includes `/api/v2`. Runtime settings are read by the server, so one build can serve local and production stacks. No app secret or bearer token is exposed to browser JavaScript. `.env.local`, browser auth fixtures and screenshots containing test data remain ignored.
-
-## Sessions and test environments
-
-The server performs public hosted Accounts sign-in with PKCE and keeps access and rotating refresh tokens in an authenticated, encrypted, httpOnly cookie. Secure deployments use `__Host-` cookies, same-origin mutation checks and a per-request CSP nonce. Refresh uses shared durable state; see Durable browser sessions below.
-
-`/api/*` adds the bearer token and `X-Remind-API-Version: 2` on the server. Choosing a test environment retrieves its key with the signed-in account, seals it in an account-bound httpOnly cookie and reloads the page to discard drafts and cached results. The browser gets the environment name and id. The proxy injects the selected key; environment administration and sharing stay in Production. Sign-out clears the selection. Key rotation requires selecting the environment again. Explicit key reveal/copy remains available to authorized owners and custodians.
-
-Mutation requests carry idempotency keys. Hold controls guard archive, purge, revoke, rotate and retire actions. Backend limit and validation errors stay visible next to the operation. The browser uses immutable Accounts UUIDs for authority and mutable public ids for display; both canonical UUIDs and transitional legacy identifiers are accepted.
-
-The site records no telemetry.
-
-## Verify
+To sign in locally you need the rest of Remind: `REMIND_TEST_STACK=/path/to/test-stack.json scripts/dev-accounts.sh
+--build` from the root ([scripts](../scripts/README.md)), and `http://127.0.0.1:4180/auth/callback` registered for the
+app `remind` in that local Silicon Accounts. The browser tests need the same:
 
 ```sh
-pnpm typecheck
-pnpm lint
-pnpm test
-pnpm build
 TEST_STACK_JSON=/path/to/test-stack.json REMIND_E2E_MINT=/path/to/mint.mts pnpm test:e2e
-TEST_STACK_JSON=/path/to/test-stack.json REMIND_E2E_MINT=/path/to/mint.mts pnpm screens
 ```
 
-The browser suite exercises hosted email sign-in, refresh/replay and cross-site protections, real Carbon test-environment administration and native Silicon reminder/share/webhook/archive flows. `mint.mts` is the shared isolated Accounts testkit. No production tokens are used. Screenshot runs seed real reminders, check populated pages with axe WCAG 2.2 AA and assert no horizontal overflow on desktop and phone. Local artifacts are under `test-results/`; selected reviewed images are copied to `../docs/migration/screens/`.
+`pnpm screens`, with the same two settings, takes screenshots and checks accessibility. GitHub runs the four quick
+checks, not the browser tests.
 
-## Deploy
+## Settings and addresses
 
-From the repository root: `docker build -f frontend/Dockerfile -t silicon-remind-web frontend`. The image runs the standalone Next server as the unprivileged `node` account on port 3000. `.github/workflows/deployment-builds.yml` builds an ARM64 image from the exact revision. The existing AWS web installer consumes a digest-pinned image and persistent runtime secrets. Build and review the image before any separately authorized production cutover; local browser proof does not establish that the image was built or deployed.
+Read by the server when it runs, so one build works anywhere. [lib/server/env.ts](lib/server/env.ts) checks them, and a
+production server stops at once when one is wrong.
 
-## Durable browser sessions
+| setting | what it does |
+| --- | --- |
+| `PUBLIC_URL` | this site's own address |
+| `APP_API_URL` | Remind's API, with `/api/v2` at the end |
+| `ACCOUNTS_URL`, `ACCOUNTS_API_URL` | the sign-in page, and where the server calls Silicon Accounts |
+| `APP_ID`, `APP_SECRET` | this app at Silicon Accounts. The second is a secret |
+| `SESSION_SECRET` | secret: seals the cookies and the saved sign-ins |
+| `REFRESH_STATE_PATH` | file for saved sign-ins, on a server with its own disk |
+| `REFRESH_STATE_TABLE`, `REFRESH_STATE_REGION`, `REFRESH_STATE_ROLE_ARN` | the same in DynamoDB. Vercel needs this one |
+| `EXTRA_IMG_ORIGINS`, `EXTRA_ORIGINS` | more addresses allowed for images, and for changes |
 
-`lib/server/refresh-store.ts` and `refresh-state.ts` hold the current session and a random refresh operation key before
-calling Accounts. A compare-and-set update prevents late responses from overwriting newer tokens or a saved sign-out.
-Existing sealed cookies are adopted atomically. Cookies remain HttpOnly and encrypted; server state is encrypted with
-`SESSION_SECRET`, with a separate purpose for each record. Keep that secret stable across deployments.
+The links to the docs and the store are in `lib/app.config.ts`.
 
-Production requires either `REFRESH_STATE_TABLE` plus `REFRESH_STATE_REGION` (DynamoDB, consistent reads and conditional
-writes), or `REFRESH_STATE_PATH` on a durable, private local volume shared by all web processes on one host. Vercel
-requires DynamoDB; `REFRESH_STATE_ROLE_ARN` selects an app-specific Vercel OIDC role with GetItem/PutItem permissions.
-EC2 can use its instance role. Never share a development store with production. Development defaults to
-`.dev/refresh-state.sqlite`; its parent directory and database are private. Configure DynamoDB TTL on `expires`.
+## Where data is kept
 
-Storage failures, transport failures, 5xx and recovery conflicts preserve the session and return a retryable error.
-Recovered absolute access-token expiry is respected, including zero remaining lifetime: the successor is saved before
-rotating again. Only a definitive `invalid_grant` ends the sign-in. Sign-out is saved before the cookie is cleared.
-Tests in `tests/refresh-recovery.test.ts` cover competing refreshes, process restart, lost replies, expired recovery,
-stale cookies, storage failure and sign-out racing a refresh. All replicas must use this protocol before traffic is
-switched; do not roll back to the old token-refresh code once these sessions are in use.
+Only sign-ins, encrypted: in the visitor's cookie, and in the file or table above. In development the file is
+`.dev/refresh-state.sqlite`. Reminders are in the backend. The site records no telemetry.
+
+## Things that surprise people
+
+- Changing `SESSION_SECRET` signs everybody out. All copies of the server must use the same one and the same store.
+- Production needs one of the two stores; it never falls back to memory.
+- When Silicon Accounts or the store is down for a moment, people stay signed in and see an error they can retry.
+- A chosen test environment stays in a second sealed cookie. Sharing and managing environments always act on the real
+  data, whatever is chosen.
+- `next.config.ts` builds a standalone server, and [Dockerfile](Dockerfile) packs it on port 3000. Merging does not put
+  it live.

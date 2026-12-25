@@ -13,5 +13,6 @@ docs in `node_modules/next/dist/docs/` before relying on memory.
   accounts, Honeycomb or IAM. Errors say what happened, why, and what to do.
 - The site looks like Silicon Accounts. Use Silicon UI components and the tokens in `styles/tokens.css`; never restyle a library control.
 - Every change respects reduced motion and keeps focus visible.
+- When you change code in a folder, update its README and its Last updated date.
 - Before finishing: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`, and `pnpm test:e2e` against the local
   Accounts stack.
