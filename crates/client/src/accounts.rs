@@ -216,7 +216,6 @@ impl SignIn {
         let client = AccountsClient::builder()
             .base_url(base.as_str())
             .user_agent(concat!("silicon-remind-client/", env!("CARGO_PKG_VERSION")))
-            .telemetry(false)
             .build()
             .map_err(|error| Error::accounts(&error))?;
         let http = reqwest::Client::builder()

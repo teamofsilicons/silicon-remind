@@ -112,7 +112,6 @@ impl AccountsGateway {
             .timeout(settings.request_timeout)
             .connect_timeout(settings.request_timeout)
             .user_agent(concat!("silicon-remind/", env!("CARGO_PKG_VERSION")))
-            .telemetry(false)
             .max_retries(1)
             .build()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -149,7 +148,8 @@ impl AccountsGateway {
     }
 
     /// Verifies an access token locally: `EdDSA` signature by a published key,
-    /// `exp`/`nbf`, `aud` = Remind's app id and `iss` = the configured origin.
+    /// `exp`/`nbf`, `aud` = Remind's app id and `iss` = the configured origin. The token
+    /// must name its sign-in (`fid`) and membership (`mid`), which an OIDC ID token does not.
     ///
     /// # Errors
     ///
