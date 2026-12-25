@@ -16,8 +16,9 @@ apps. The standalone template and the rollout scripts below describe the old hos
 
 [Caddyfile.remind](Caddyfile.remind) is Remind's part of `/etc/caddy/Caddyfile` on the shared server, read on
 2026-12-26. It sends the website to local port 8141 and the API to 8140, serves the docs from `/opt/remind/docs`, and
-answers 410 for the retired `backend.remind.teamofsilicons.com`. The file's server-wide options and the other apps'
-sites are left out.
+answers 410 for the retired `backend.remind.teamofsilicons.com`. The file on the
+server also has server-wide options and the other apps' sites. They are left out here on purpose: each app that shares
+the server keeps its own part in its own repository.
 
 ## Current server
 
@@ -33,8 +34,12 @@ Read on 2026-12-26. Ubuntu 24.04 on ARM64, without Docker. Remind runs as three 
 The API and worker binaries are the ones GitHub Actions built from commit `3eb6c89`
 ([run 44219028748](https://github.com/teamofsilicons/silicon-remind/actions/runs/44219028748)); their SHA-256 sums match.
 
-Not in this repository: the service definitions, the values in the settings files, and the steps that install a release
-on this server. Which database the settings files name was not checked.
+[systemd](systemd) holds the definitions of these services, laid out as in `/etc/systemd/system` and copied with
+`systemctl cat` on 2026-12-26. The API and worker keep their state in `/var/lib/remind`, and the website keeps its
+sessions in `/var/lib/remind-browser-sessions`.
+
+Not in this repository: the values in the settings files, and the steps that install a release on this server. Which
+database the settings files name was not checked.
 
 ## Before you update either stack
 
