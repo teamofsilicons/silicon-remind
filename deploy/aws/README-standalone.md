@@ -1,6 +1,6 @@
 # Standalone EC2 deployment
 
-`standalone.yaml` runs the production API and worker on one ARM64 `t4g.small` in
+`standalone.yaml` runs the production API and worker on one ARM64 `t4g.micro` in
 `vpc-04b23a487cfe0bd8e`, public subnet `subnet-07945746462c26b2d`. It does not
 create or attach an Application Load Balancer. The instance receives a public
 IPv4 address, and Caddy terminates TLS for `backend.remind.teamofsilicons.com`.

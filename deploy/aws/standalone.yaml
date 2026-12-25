@@ -30,12 +30,12 @@ Parameters:
     Type: String
     Default: backend.remind.teamofsilicons.com
   AmiId:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+    Type: AWS::EC2::Image::Id
+    Default: ami-07987a01dcdb011ef
   InstanceType:
     Type: String
-    Default: t4g.small
-    AllowedValues: [t4g.small, t4g.medium]
+    Default: t4g.micro
+    AllowedValues: [t4g.small, t4g.medium, t4g.micro]
   RootVolumeSize:
     Type: Number
     Default: 30
@@ -93,6 +93,7 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       Policies:
+        - {"PolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"secretsmanager:GetSecretValue","Resource":"arn:aws:secretsmanager:us-east-1:234951665042:secret:silicon-remind/accounts-production-Bqi1Le"}]},"PolicyName":"AccountsParallelRuntimeSecret"}
         - PolicyName: silicon-remind-ecr-and-runtime-secret
           PolicyDocument:
             Version: '2012-10-17'
