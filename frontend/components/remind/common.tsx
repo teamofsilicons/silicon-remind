@@ -1,7 +1,7 @@
 "use client";
 
 /** What every workspace page shares: the chosen environment, who is signed in, reads, and actions with their errors. */
-import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { Button } from "@teamofsilicons/silicon-ui/button";
 import { FlaskConical } from "lucide-react";
@@ -11,14 +11,24 @@ import { ApiError, errorFromResponse } from "@/lib/errors";
 import { notify } from "@/lib/notify";
 import { reads, type Read, type Scope } from "@/lib/remind/queries";
 import type { PageResult, Silicon } from "@/lib/remind/types";
+import { readerZone, ZONE_COOKIE } from "@/lib/schedule";
 import styles from "./common.module.css";
 
 export type EnvironmentChoice = { id: string; name: string } | null;
 
 const EnvironmentContext = createContext<EnvironmentChoice>(null);
+const ZoneContext = createContext<string | null>(null);
 
-/** The workspace layout reads the sealed choice on the server; changing it loads the page again, so it never goes stale. */
-export const EnvironmentProvider = ({ environment, children }: { environment: EnvironmentChoice; children: ReactNode }) => <EnvironmentContext value={environment}>{children}</EnvironmentContext>;
+/**
+ * What the server knew about this visit: the chosen environment (changing it loads the page again, so it never goes
+ * stale) and the reader's time zone from an earlier one. The zone is kept in a cookie for the next visit's first HTML.
+ */
+export function WorkspaceProvider({ environment, zone, children }: { environment: EnvironmentChoice; zone: string | null; children: ReactNode }) {
+  useEffect(() => {
+    if (readerZone() !== zone) document.cookie = `${ZONE_COOKIE}=${encodeURIComponent(readerZone())}; path=/; max-age=31536000; samesite=lax`;
+  }, [zone]);
+  return <EnvironmentContext value={environment}><ZoneContext value={zone}>{children}</ZoneContext></EnvironmentContext>;
+}
 
 export async function chooseEnvironment(id: string | null) {
   const response = await fetch("/auth/environment", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
@@ -27,7 +37,7 @@ export async function chooseEnvironment(id: string | null) {
   window.location.assign(window.location.pathname);
 }
 
-/** One answer. `null` waits: the page does not need it (yet). */
+/** One answer; `enabled` is off while the page does not need it (yet). */
 export function useRead<T>(request: Read<T>, enabled = true) {
   return useQuery({ queryKey: request.key, queryFn: ({ signal }) => api.get<T>(request.path, { query: request.query, signal }), enabled });
 }
@@ -55,8 +65,14 @@ export function useRemind() {
 export const useSilicons = (scope: Scope) => usePages<Silicon>(reads.silicons(scope));
 
 const never = () => () => undefined;
-/** False while the server's HTML is taken over: dates wait for the reader's own time zone, which only the browser knows. */
+/** False in the server's HTML and while the browser takes it over. */
 export const useHydrated = () => useSyncExternalStore(never, () => true, () => false);
+
+/** The time zone to show times in, or null in the first HTML of a first visit: times wait for the browser to say. */
+export function useReaderZone(): string | null {
+  const known = useContext(ZoneContext);
+  return useHydrated() ? readerZone() : known;
+}
 
 export function useAction() {
   const cache = useQueryClient();

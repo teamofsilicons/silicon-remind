@@ -39,12 +39,14 @@ export function formatTime(value: string | number | Date | null | undefined, tim
   return new Intl.DateTimeFormat(LOCALE, { hour: "numeric", minute: "2-digit", second: seconds ? "2-digit" : undefined, timeZone }).format(date);
 }
 
-/** "Today", "Tomorrow", "Yesterday", "Friday, December 25" (with the year when it is another one), in the reader's days. */
-export function formatDay(value: string | number | Date, now: Date = new Date()): string {
+/** "Today", "Tomorrow", "Yesterday", "Friday, December 25" (with the year when it is another one), as days in a time zone. */
+export function formatDay(value: string | number | Date, timeZone?: string, now: Date = new Date()): string {
   const date = new Date(value);
-  const days = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
-  if (Math.abs(days) <= 1) return ["Yesterday", "Today", "Tomorrow"][days + 1]!;
-  return new Intl.DateTimeFormat(LOCALE, { weekday: "long", month: "long", day: "numeric", year: date.getFullYear() === now.getFullYear() ? undefined : "numeric" }).format(date);
+  const calendar = new Intl.DateTimeFormat("en-CA", { timeZone });
+  const [day, today] = [calendar.format(date), calendar.format(now)];
+  const away = (Date.parse(day) - Date.parse(today)) / 86_400_000;
+  if (Math.abs(away) <= 1) return ["Yesterday", "Today", "Tomorrow"][away + 1]!;
+  return new Intl.DateTimeFormat(LOCALE, { weekday: "long", month: "long", day: "numeric", year: day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric", timeZone }).format(date);
 }
 
 const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [

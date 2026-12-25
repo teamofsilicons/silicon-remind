@@ -15,14 +15,14 @@ import { Lead, LoadingRows, Page, Row, Rows, Section, Tile } from "@/components/
 import { api } from "@/lib/client/api";
 import { formatDate } from "@/lib/format";
 import { reads } from "@/lib/remind/queries";
-import { EnvironmentBanner, useAction, useHydrated, useRead, useRemind } from "./common";
+import { EnvironmentBanner, useAction, useRead, useReaderZone, useRemind } from "./common";
 import styles from "./forms.module.css";
 
 export function Webhooks() {
   const { scope, identity, canManage } = useRemind();
   const { act, busy, error } = useAction();
   const [adding, setAdding] = useState(false);
-  const hydrated = useHydrated();
+  const zone = useReaderZone();
   const list = useRead(reads.webhooks(scope));
   const ting = useRead(reads.ting(scope), canManage);
   const add = canManage ? <Button size="sm" variant="secondary" onClick={() => setAdding(true)}><Plus size={16} strokeWidth={2} aria-hidden="true" />New webhook</Button> : undefined;
@@ -40,7 +40,7 @@ export function Webhooks() {
                 wide
                 lead={<Tile><Send strokeWidth={2} /></Tile>}
                 title={ting.data.simulated ? "Simulated in this test environment" : !ting.data.configured ? "Not available on this deployment" : ting.data.registered_at ? "Connected" : "Not connected yet"}
-                detail={ting.data.simulated ? "Nothing leaves Remind here." : !ting.data.configured ? "Use a webhook to receive reminders." : ting.data.registered_at ? `Since ${hydrated ? formatDate(ting.data.registered_at) : "…"}. Preferences are kept in Ting.` : "Connect to receive due reminders."}
+                detail={ting.data.simulated ? "Nothing leaves Remind here." : !ting.data.configured ? "Use a webhook to receive reminders." : ting.data.registered_at ? `Since ${zone ? formatDate(ting.data.registered_at, zone) : "…"}. Preferences are kept in Ting.` : "Connect to receive due reminders."}
               >
                 {ting.data.configured && !ting.data.simulated ? (
                   <>
@@ -57,7 +57,7 @@ export function Webhooks() {
         {list.error ? <ErrorAlert error={list.error} retry={() => void list.refetch()} /> : !list.data ? <LoadingRows rows={2} /> : list.data.items.length ? (
           <Rows label="Webhooks">
             {list.data.items.map(hook => (
-              <Row key={hook.id} wide lead={<Tile><Webhook strokeWidth={2} /></Tile>} title={hook.endpoint_url} detail={`${hook.silicon_id} · Updated ${hydrated ? formatDate(hook.updated_at) : "…"}`}>
+              <Row key={hook.id} wide lead={<Tile><Webhook strokeWidth={2} /></Tile>} title={hook.endpoint_url} detail={`${hook.silicon_id} · Updated ${zone ? formatDate(hook.updated_at, zone) : "…"}`}>
                 {canManage && identity.data?.uuid === hook.owner?.uuid ? <HoldToConfirm label="Hold to remove" confirmedLabel="Removed" tone="danger" disabled={busy} onConfirm={() => void act(() => api.delete(`/webhooks/${hook.id}`), "Webhook removed")} /> : <Badge size="sm">View only</Badge>}
               </Row>
             ))}

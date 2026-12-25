@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatDay } from "../lib/format";
-import { clockIn, describe, planOf, planProblem, timingOf } from "../lib/schedule";
+import { clockIn, describe, planOf, planProblem, zoneName, timingOf } from "../lib/schedule";
 
 const recurring = (cron: string) => ({ kind: "recurring" as const, cron, timezone: "UTC" });
 
@@ -45,11 +45,17 @@ test("a once plan must be ahead of now and within a year; weekly needs a day", (
   assert.match(planProblem({ ...plan, repeat: "weekly", days: [] }, "UTC")!, /at least one day/);
 });
 
-test("days read as today, tomorrow and yesterday, then by name", () => {
-  const now = new Date(2026, 11, 25, 23, 50);
-  assert.equal(formatDay(new Date(2026, 11, 25, 0, 5), now), "Today");
-  assert.equal(formatDay(new Date(2026, 11, 26, 0, 5), now), "Tomorrow");
-  assert.equal(formatDay(new Date(2026, 11, 24, 23, 55), now), "Yesterday");
-  assert.equal(formatDay(new Date(2026, 11, 28), now), "Monday, December 28");
-  assert.equal(formatDay(new Date(2027, 0, 1), now), "Friday, January 1, 2027");
+test("days read as today, tomorrow and yesterday in the reader's time zone, then by name", () => {
+  const now = new Date("2026-12-25T20:00:00Z"); // December 26, 1:30 AM in India
+  assert.equal(formatDay("2026-12-25T18:35:00Z", "Asia/Kolkata", now), "Today");
+  assert.equal(formatDay("2026-12-25T18:25:00Z", "Asia/Kolkata", now), "Yesterday");
+  assert.equal(formatDay("2026-12-25T18:25:00Z", "UTC", now), "Today");
+  assert.equal(formatDay("2026-12-26T00:05:00Z", "UTC", now), "Tomorrow");
+  assert.equal(formatDay("2026-12-28T12:00:00Z", "UTC", now), "Monday, December 28");
+  assert.equal(formatDay("2027-01-01T12:00:00Z", "UTC", now), "Friday, January 1, 2027");
+});
+
+test("renamed time zones go by their current names", () => {
+  assert.equal(zoneName("Asia/Calcutta"), "Asia/Kolkata");
+  assert.equal(zoneName("Europe/London"), "Europe/London");
 });

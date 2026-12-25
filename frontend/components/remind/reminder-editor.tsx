@@ -13,7 +13,7 @@ import { Textarea } from "@teamofsilicons/silicon-ui/textarea";
 import { ErrorAlert } from "@/components/foundation/feedback/error-alert";
 import { api } from "@/lib/client/api";
 import type { Schedule } from "@/lib/remind/types";
-import { clockIn, DAYS, planOf, planProblem, timingOf, type Plan, type Repeat } from "@/lib/schedule";
+import { clockIn, DAYS, planOf, planProblem, readerZone, timingOf, zoneName, type Plan, type Repeat } from "@/lib/schedule";
 import { useAction } from "./common";
 import styles from "./reminders.module.css";
 
@@ -43,10 +43,10 @@ export function ReminderEditor({ editing, onClose }: { editing: Schedule | "new"
 function Form({ schedule, onClose }: { schedule: Schedule | null; onClose: () => void }) {
   const { act, busy, error } = useAction();
   const [text, setText] = useState(schedule?.text ?? "");
-  const [timezone, setTimezone] = useState(() => schedule?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC");
+  const [timezone, setTimezone] = useState(() => schedule?.timezone ?? readerZone());
   const [plan, setPlan] = useState<Plan>(() => planOf(schedule, timezone));
   const [problem, setProblem] = useState<string | null>(null);
-  const [zones] = useState(() => [...new Set([timezone, "UTC", ...Intl.supportedValuesOf("timeZone")])].map(zone => ({ value: zone, label: zone, keywords: [zone.replace(/[_/]/g, " ")] })));
+  const [zones] = useState(() => [...new Set([timezone, "UTC", ...Intl.supportedValuesOf("timeZone").map(zoneName)])].map(zone => ({ value: zone, label: zone, keywords: [zone.replace(/[_/]/g, " ")] })));
   const change = (patch: Partial<Plan>) => {
     setPlan(current => ({ ...current, ...patch }));
     setProblem(null);
@@ -64,7 +64,10 @@ function Form({ schedule, onClose }: { schedule: Schedule | null; onClose: () =>
         void act(() => (schedule ? api.patch(`/schedules/${schedule.id}`, body) : api.post("/schedules", body)), schedule ? "Reminder updated" : "Reminder created").then(ok => { if (ok) onClose(); });
       }}
     >
-      {error ? <ErrorAlert error={error} /> : null}
+      {error ? (
+        // The service only says "invalid data"; of what this form sends, only a typed schedule can be.
+        <ErrorAlert error={error.code === "validation_failed" && plan.repeat === "custom" ? { status: error.status, requestId: error.requestId, message: "Remind cannot read that schedule.", hint: "Check its five fields: minute, hour, day of the month, month and weekday." } : error} />
+      ) : null}
       <Textarea label="Reminder" value={text} onChange={event => setText(event.target.value)} placeholder="Check that last night’s deploy is healthy" maxLength={100000} rows={3} required />
       <div className={styles.pair}>
         <Select label="Repeat" value={plan.repeat} onValueChange={value => {

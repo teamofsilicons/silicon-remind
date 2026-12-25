@@ -27,8 +27,8 @@ Accounts tokens and face on top. When Accounts changes its look, follow it here.
    in a box.
 5. **Depth.** Things that rest have a hairline; only floating layers and the product pictures on the landing page cast
    `--shadow-floating`.
-6. **Times are the reader's.** Rows group by the reader's day, so lists wait for hydration (`useHydrated`): the server
-   does not know the time zone. Schedules read as sentences (`describe` in `lib/schedule.ts`), cron stays behind
+6. **Times are the reader's.** Rows group by the reader's day: the browser leaves its time zone in a cookie, so
+   the server draws them from the second visit on (`useReaderZone`). Schedules read as sentences (`describe` in `lib/schedule.ts`), cron stays behind
    "Custom".
 7. **Destructive actions are held** (`HoldToConfirm`), and rarely used ones live one step away (a dialog or the drawer).
 8. **Motion** comes from Silicon UI and CSS. The landing page has no motion script: its reveal is a scroll timeline, and

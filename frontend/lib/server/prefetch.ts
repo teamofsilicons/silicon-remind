@@ -4,10 +4,12 @@
  */
 import "server-only";
 import { dehydrate, QueryClient, type DehydratedState } from "@tanstack/react-query";
+import { cookies } from "next/headers";
 import { cache } from "react";
 import type { Read, Scope } from "../remind/queries";
 import { reads } from "../remind/queries";
 import type { Identity } from "../remind/types";
+import { ZONE_COOKIE } from "../schedule";
 import { currentEnvironment, tryApiFetch } from "./rsc";
 
 const PATIENCE_MS = 3_000;
@@ -44,6 +46,16 @@ const ready = cache(() => Promise.withResolvers<void>());
 export async function PageHold() {
   await Promise.race([ready().promise, new Promise(resolve => setTimeout(resolve, HOLD_MS))]);
   return null;
+}
+
+/** The reader's time zone as their browser told an earlier visit (a cookie, so checked), or null. */
+export async function knownZone(): Promise<string | null> {
+  const zone = (await cookies()).get(ZONE_COOKIE)?.value;
+  try {
+    return zone && new Intl.DateTimeFormat("en-US", { timeZone: zone }) ? zone : null;
+  } catch {
+    return null;
+  }
 }
 
 let environmentsOffered: { value: boolean; until: number } | null = null;

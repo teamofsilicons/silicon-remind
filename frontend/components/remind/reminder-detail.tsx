@@ -53,7 +53,7 @@ function Detail({ schedule, scope, canManage, onClose, onEdit }: DetailProps & {
         items={[
           ["Repeats", describe(schedule)],
           ["Time zone", schedule.timezone],
-          ["Status", sentence(schedule.status)],
+          ["Status", schedule.section === "current" || schedule.status === "completed" ? sentence(schedule.status) : "Archived"],
           schedule.section === "current" && ["Next run", schedule.next_run_at && !paused ? formatDateTime(schedule.next_run_at) : "None while paused"],
           schedule.archived_at ? ["Archived", formatDateTime(schedule.archived_at)] : null,
           schedule.purge_after ? ["Kept until", formatDateTime(schedule.purge_after)] : null,

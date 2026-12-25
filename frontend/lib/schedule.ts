@@ -107,6 +107,22 @@ function clock(time: string): string {
   return formatTime(Date.UTC(2023, 0, 1, hour, minute), "UTC");
 }
 
+/** Browsers still report these zones by the names they had before; the time zone database renamed them. */
+const RENAMED: Record<string, string> = {
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "America/Godthab": "America/Nuuk",
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Rangoon": "Asia/Yangon",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Atlantic/Faeroe": "Atlantic/Faroe",
+  "Europe/Kiev": "Europe/Kyiv",
+};
+export const zoneName = (zone: string) => RENAMED[zone] ?? zone;
+export const ZONE_COOKIE = "remind_zone";
+/** The reader's own time zone, by its current name. */
+export const readerZone = () => zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+
 /** "Every day at 9:00 AM", in the reminder's own time zone; a custom cron reads as itself. */
 export function describe(timing: Timing): string {
   const plan = planOf(timing, "UTC");

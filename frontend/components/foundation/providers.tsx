@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SiliconProvider } from "@teamofsilicons/silicon-ui/provider";
 import { ToastStack, ToastStackProvider, useToastStack } from "@teamofsilicons/silicon-ui/toast-stack";
-import { EnvironmentProvider, type EnvironmentChoice } from "@/components/remind/common";
+import { WorkspaceProvider, type EnvironmentChoice } from "@/components/remind/common";
 import type { SessionView } from "@/lib/account";
 import { createQueryClient } from "@/lib/client/query";
 import { startSessionKeeper } from "@/lib/client/session";
@@ -25,7 +25,7 @@ function ToastBridge() {
   return null;
 }
 
-export function Providers({ session, environment, identity, children }: { session: SessionView; environment: EnvironmentChoice; identity: Identity | null; children: ReactNode }) {
+export function Providers({ session, environment, identity, zone, children }: { session: SessionView; environment: EnvironmentChoice; identity: Identity | null; zone: string | null; children: ReactNode }) {
   const [client] = useState(() => {
     const created = createQueryClient();
     if (identity) created.setQueryData(reads.identity(environment?.id ?? "production").key, identity);
@@ -41,7 +41,7 @@ export function Providers({ session, environment, identity, children }: { sessio
     <QueryClientProvider client={client}>
       <SiliconProvider link={Link}>
         <ToastStackProvider>
-          <EnvironmentProvider environment={environment}>{children}</EnvironmentProvider>
+          <WorkspaceProvider environment={environment} zone={zone}>{children}</WorkspaceProvider>
           <ToastBridge />
           <ToastStack label="Notifications" />
         </ToastStackProvider>
