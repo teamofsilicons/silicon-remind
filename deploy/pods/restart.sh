@@ -38,6 +38,7 @@ step restart late
 docker exec "$RUN-node" node /test/restart.mjs save & busy=$!
 until docker exec "$RUN-node" test -e /tmp/busy || ! kill -0 "$busy" 2>/dev/null; do sleep 0.1; done
 docker kill "$RUN-api-1" >/dev/null
+docker exec "$RUN-node" touch /tmp/killed
 gone api-1; api 1
 if wait "$busy"; then PASSED=$((PASSED + 1)); else FAILED=$((FAILED + 1)); fi
 

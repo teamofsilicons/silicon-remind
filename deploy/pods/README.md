@@ -45,7 +45,7 @@ What `restart.sh` checks, with 40 reminders of three slow sends each:
 | `begin stop`, `end stop` | the worker is told to stop in the middle of a round: it ends by itself within 25 seconds, and a new one sends the rest. Everything arrives once |
 | `begin kill`, `end kill` | the worker is killed in the middle of a round. Everything arrives; only what was being sent in that moment may come a second time, with the same id |
 | `alone`, `late` | reminders become due while there is no worker: they go out once after the start. One that repeats and was missed several times goes out once, not once for each time |
-| `save` | the API is killed while three users save reminders and ask again with the same key: each reminder is there once |
+| `save` | the API is killed while eight Silicons save reminders and ask again with the same key: each reminder is there once |
 
 After a kill, reminders that nobody had begun go out as soon as a worker runs. One that was being sent waits until its
 claim ends, at most 60 seconds (`REMIND_WORKER_LEASE_SECONDS`).

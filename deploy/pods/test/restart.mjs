@@ -1,6 +1,6 @@
 // The steps of the restart test, with one API and one worker. restart.sh stops, kills and starts
 // them and runs these one after another; each prints PASS or FAIL.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import {
   COPIES, assert, call, calls, counts, delivered, expect, pause, randomUUID, remind, reminder, run, signIn,
   silicon, stand, together, until,
@@ -108,36 +108,43 @@ await run({
     return `each of the 6 once, all within ${seconds(took)} after the start`;
   },
 
-  /** Three users save reminders while the API is killed, and ask again with the same key until it works. */
+  /** Eight Silicons save reminders while the API is killed, and ask again with the same key until it works. */
   async save() {
-    const token = await signIn(silicon("Saves"));
-    const total = 150;
-    let next = 0;
+    const killed = () => existsSync("/tmp/killed");
+    let saved = 0;
     let failed = 0;
-    const user = async () => {
-      while (next < total) {
-        const n = (next += 1);
+    const users = await Promise.all(Array.from({ length: 8 }, async (_, user) => {
+      const account = silicon(`Saves${user}`);
+      const token = await signIn(account);
+      let own = 0;
+      // Until 20 more are saved after the kill. One account may ask 300 times a minute.
+      for (let after = 0; after < 20 && own < 250; after += killed() ? 1 : 0) {
+        own += 1;
         const headers = { "idempotency-key": randomUUID() };
-        const body = reminder(`saved ${n}`, { kind: "recurring", cron: "0 9 1 1 *" });
-        await until(`reminder ${n}`, 60, async () => {
+        const body = reminder(`saved ${own}`, { kind: "recurring", cron: "0 9 1 1 *" });
+        await until(`reminder ${own}`, 60, async () => {
           const answer = await call(API, "POST", "/api/v2/schedules", { token, body, headers }).catch(() => ({ status: 0 }));
           if (answer.status !== 201) failed += 1;
           return answer.status === 201;
         });
-        if (n === 15) writeFileSync("/tmp/busy", "yes"); // the kill comes a moment after this
-        await pause(120);
+        saved += 1;
+        if (saved === 40) writeFileSync("/tmp/busy", "yes"); // the kill comes a moment after this
+        await pause(15);
       }
-    };
-    await Promise.all([user(), user(), user()]);
-    assert.ok(failed > 0, "the API was not killed in the middle");
-    const texts = [];
-    for (let cursor = ""; cursor !== null;) {
-      const { body } = await expect(200, API, "GET", `/api/v2/schedules?limit=100${cursor && `&cursor=${encodeURIComponent(cursor)}`}`, { token });
-      texts.push(...body.items.map((item) => item.text));
-      cursor = body.next_cursor ?? null;
+      return { account, token, own };
+    }));
+    assert.ok(killed(), `all ${saved} were saved before the kill`);
+    assert.ok(failed > 0, "no request was under way when the API was killed, so this proves nothing");
+    for (const { account, token, own } of users) {
+      const texts = [];
+      for (let cursor = ""; cursor !== null;) {
+        const { body } = await expect(200, API, "GET", `/api/v2/schedules?limit=100&silicon_id=${account.id}${cursor && `&cursor=${encodeURIComponent(cursor)}`}`, { token });
+        texts.push(...body.items.map((item) => item.text));
+        cursor = body.next_cursor ?? null;
+      }
+      assert.equal(texts.length, own, `${account.name}: ${texts.length} reminders instead of ${own}`);
+      assert.equal(new Set(texts).size, own, `${account.name}: a reminder was saved twice`);
     }
-    assert.equal(texts.length, total, `${texts.length} reminders instead of ${total}`);
-    assert.equal(new Set(texts).size, total, "a reminder was saved twice");
-    return `${total} reminders, each saved once, although ${failed} requests failed`;
+    return `${saved} reminders, each saved once, although ${failed} requests failed`;
   },
 });

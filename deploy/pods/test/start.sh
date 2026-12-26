@@ -47,6 +47,10 @@ sql() { docker exec -i "${3:-$RUN-db}" psql -X -q -At -v ON_ERROR_STOP=1 -U post
 docker image inspect "$IMAGE" >/dev/null 2>&1 || die "there is no image $IMAGE"
 say "image: $(docker image inspect -f '{{.Size}}' "$IMAGE" | awk '{printf "%.1f MB", $1/1000000}'), $(docker image inspect -f '{{.Os}}/{{.Architecture}}, user {{.Config.User}}' "$IMAGE")"
 
+for name in "$POSTGRES" node:24-alpine; do
+  docker image inspect "$name" >/dev/null 2>&1 || docker pull -q "$name" >/dev/null || die "no image $name"
+done
+
 docker network create "$RUN" >/dev/null || die "no network"
 
 # The certificates, as every pod gets them at /certificates/rds.pem. The second authority there
