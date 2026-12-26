@@ -16,7 +16,7 @@ concurrency:
 jobs:
   bootstrap:
     name: Restricted bootstrap grants
-    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +24,7 @@ jobs:
 
   rust:
     name: Rust quality gate
-    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -87,7 +87,7 @@ jobs:
 
   openapi:
     name: OpenAPI contract
-    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -107,7 +107,7 @@ jobs:
 
   web:
     name: Website
-    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -125,7 +125,7 @@ jobs:
 
   docs:
     name: Documentation and packaging scripts
-    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
