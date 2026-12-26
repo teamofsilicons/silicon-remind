@@ -514,7 +514,7 @@ paths:
       - Webhooks
       operationId: subscribeWebhook
       summary: Add a webhook subscription for the calling Silicon
-      description: Any number of subscriptions may be active; each due reminder is delivered to all of
+      description: At most 20 subscriptions may be active; each due reminder is delivered to all of
         them. The access token is checked with Silicon Accounts first.
       parameters:
       - $ref: '#/components/parameters/TestKey'
