@@ -26,6 +26,7 @@ use crate::{
 
 mod authentication;
 mod contract;
+mod delivery;
 mod proofs;
 mod recovery;
 mod routes;
