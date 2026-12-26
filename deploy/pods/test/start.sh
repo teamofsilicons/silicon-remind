@@ -56,7 +56,7 @@ docker network create "$RUN" >/dev/null || die "no network"
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$name of this test" -keyout "$WORK/$name-key.pem" -out "$WORK/$name.pem"
   done
   openssl req -newkey rsa:2048 -nodes -subj /CN=db -keyout "$WORK/key.pem" -out "$WORK/request.pem"
-  printf 'subjectAltName=DNS:db\n' >"$WORK/names"
+  printf 'subjectAltName=DNS:db,DNS:full17,DNS:full18\n' >"$WORK/names"
   openssl x509 -req -days 2 -in "$WORK/request.pem" -CA "$WORK/ca.pem" -CAkey "$WORK/ca-key.pem" -CAcreateserial \
     -extfile "$WORK/names" -out "$WORK/cert.pem"
 } >"$WORK/openssl" 2>&1 || die "no certificate: $(tail -3 "$WORK/openssl")"

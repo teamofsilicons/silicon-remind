@@ -255,7 +255,7 @@ await run({
     await until("the second time of the reminder that repeats", 130, async () => {
       const { body } = await expect(200, COPIES[0], "GET", `/api/v2/schedules/${often.id}/executions`, { token });
       return body.items.filter((item) => item.status === "delivered").length >= 2;
-    });
+    }, 1000);
     await expect(204, COPIES[0], "DELETE", `/api/v2/schedules/${often.id}`, { token });
     const sent = (await calls()).filter((one) => one.id === execution.id);
     assert.deepEqual(sent.map((one) => one.kind).sort(), ["hook", "ting"]);
@@ -267,7 +267,7 @@ await run({
     await until("the reminder in the test environment", 60, async () => {
       const answer = await expect(200, COPIES[1], "GET", `/api/v2/schedules/${simulated.id}/executions`, { token, key });
       return answer.body.items.some((item) => item.status === "delivered");
-    });
+    }, 1000);
     assert.equal((await calls()).filter((one) => one.name === "never").length, 0, "a test environment sent a real webhook");
     return "a reminder for once, one that repeats, their signatures, and one in a test environment that sends nothing";
   },

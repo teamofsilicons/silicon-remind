@@ -72,13 +72,13 @@ export async function event(copy, type, data, { id = randomUUID(), secret } = {}
 }
 
 /** Asks until the answer is truthy. */
-export async function until(what, seconds, ask) {
+export async function until(what, seconds, ask, every = 250) {
   const end = Date.now() + seconds * 1000;
   for (;;) {
     const answer = await ask();
     if (answer) return answer;
     assert.ok(Date.now() < end, `waited ${seconds} s for ${what}`);
-    await pause(250);
+    await pause(every);
   }
 }
 
@@ -91,14 +91,14 @@ export function counts(list) {
   return times;
 }
 
-/** Waits until these reminders are delivered, and returns their executions. */
+/** Waits until these reminders are delivered, and returns their executions. Asks once a second: Remind takes 300 requests a minute. */
 export async function delivered(copy, token, schedules, seconds) {
   const executions = [];
   for (const schedule of schedules) {
     executions.push(await until(`the delivery of ${schedule.id}`, seconds, async () => {
       const { body } = await expect(200, copy, "GET", `/api/v2/schedules/${schedule.id}/executions`, { token });
       return body.items.find((item) => item.status === "delivered");
-    }));
+    }, 1000));
   }
   return executions;
 }
