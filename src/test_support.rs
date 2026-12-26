@@ -116,7 +116,6 @@ impl Drop for TestPostgres {
 pub(crate) fn accounts_settings(url: &str) -> anyhow::Result<crate::config::AccountsSettings> {
     Ok(crate::config::AccountsSettings {
         backend_url: url.parse()?,
-        issuer: Some(url.trim_end_matches('/').to_owned()),
         app_id: "remind".to_owned(),
         app_secret: secrecy::SecretString::from("sa_app_remind_test_secret"),
         webhook_secrets: vec![secrecy::SecretString::from(TEST_WEBHOOK_SECRET)],
@@ -124,6 +123,16 @@ pub(crate) fn accounts_settings(url: &str) -> anyhow::Result<crate::config::Acco
         lookup_ttl: std::time::Duration::from_mins(15),
         proof_issuers: crate::config::ProofIssuers::parse("remind.schedules.read=interface")
             .map_err(|reason| anyhow::anyhow!(reason))?,
+    })
+}
+
+/// What a stand-in for Silicon Accounts at `backend` says about itself.
+pub(crate) fn discovery(backend: &str, issuer: &str) -> serde_json::Value {
+    serde_json::json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/authorize"),
+        "token_endpoint": format!("{backend}/v1/oauth/token"),
+        "jwks_uri": format!("{backend}/.well-known/jwks.json"),
     })
 }
 
@@ -141,8 +150,11 @@ pub(crate) fn identity_store(
 ) -> anyhow::Result<crate::infrastructure::identity::IdentityStore> {
     let settings = accounts_settings(url)?;
     Ok(crate::infrastructure::identity::IdentityStore::new(
-        pool,
-        crate::infrastructure::accounts::AccountsGateway::new(&settings)?,
+        pool.clone(),
+        crate::infrastructure::accounts::AccountsGateway::new(
+            &settings,
+            crate::infrastructure::limits::SharedLimits::new(pool),
+        )?,
         settings.lookup_ttl,
     ))
 }

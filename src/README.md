@@ -64,8 +64,7 @@ checks them; a wrong one stops the program before it does any work. The default 
 | `REMIND_DATABASE_URL`, `REMIND_MIGRATOR_DATABASE_URL` | the database, for the programs and for `remind-migrate` |
 | `REMIND_TEST_DATABASE_URL` | a second database that turns test environments on |
 | `SILICON_REMIND_BACKEND_URL` | this backend's own public address |
-| `SILICON_ACCOUNTS_BACKEND_URL` | where to call Silicon Accounts. The only one to set for your own Accounts |
-| `SILICON_ACCOUNTS_URL` | the name tokens must carry. Left out for your own Accounts: read from its backend |
+| `SILICON_ACCOUNTS_BACKEND_URL` | where to call Silicon Accounts. The name its tokens must carry is read from there |
 | `REMIND_APP_SECRET`, `REMIND_ACCOUNTS_WEBHOOK_SECRET` | secrets: Remind's own sign-in at Accounts, and the check on its webhook |
 | `REMIND_ENCRYPTION_KEYRING` | secret: the keys that encrypt webhook addresses and test environment keys |
 | `SILICON_TING_BACKEND_URL` | where Ting is. In development, Ting is off without it |

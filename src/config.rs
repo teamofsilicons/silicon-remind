@@ -25,8 +25,6 @@ const MIN_PRODUCTION_SECRET_BYTES: usize = 32;
 const REMIND_BACKEND_NAME: &str = "SILICON_REMIND_BACKEND_URL";
 /// Where Silicon Accounts is called.
 const ACCOUNTS_BACKEND_NAME: &str = "SILICON_ACCOUNTS_BACKEND_URL";
-/// The issuer of Silicon Accounts' tokens, when it is not to be read from its backend.
-const ACCOUNTS_NAME: &str = "SILICON_ACCOUNTS_URL";
 /// Where Ting is called.
 const TING_BACKEND_NAME: &str = "SILICON_TING_BACKEND_URL";
 /// Names Remind 0.7 read, and what replaces them. Remind does not start while one is set:
@@ -34,7 +32,7 @@ const TING_BACKEND_NAME: &str = "SILICON_TING_BACKEND_URL";
 const RENAMED_VARIABLES: &[(&str, &str)] = &[
     ("REMIND_PUBLIC_BASE_URL", REMIND_BACKEND_NAME),
     ("ACCOUNTS_API_URL", ACCOUNTS_BACKEND_NAME),
-    ("ACCOUNTS_URL", ACCOUNTS_NAME),
+    ("ACCOUNTS_URL", ACCOUNTS_BACKEND_NAME),
     ("REMIND_TING_URL", TING_BACKEND_NAME),
 ];
 /// Remind's app id at Silicon Accounts, used when `REMIND_APP_ID` is unset.
@@ -182,12 +180,9 @@ pub struct DatabaseSettings {
 /// Silicon Accounts, Remind's only identity provider.
 #[derive(Clone, Debug)]
 pub struct AccountsSettings {
-    /// The Silicon Accounts backend (`SILICON_ACCOUNTS_BACKEND_URL`). Every call goes here.
+    /// The Silicon Accounts backend (`SILICON_ACCOUNTS_BACKEND_URL`), the only address of
+    /// Silicon Accounts to set. Every call goes here, and it names the issuer of its tokens.
     pub backend_url: Url,
-    /// The name access tokens carry as `iss` (`SILICON_ACCOUNTS_URL`). It is only compared,
-    /// never called. `None`: read it, and where the keys are, from the backend's
-    /// `/.well-known/openid-configuration`.
-    pub issuer: Option<String>,
     /// Remind's app id (`REMIND_APP_ID`); access tokens must carry it as `aud`.
     pub app_id: String,
     /// Remind's app secret (`REMIND_APP_SECRET`), used only server to server.
@@ -405,7 +400,7 @@ impl Settings {
             request_timeout: duration_secs(source, "REMIND_REQUEST_TIMEOUT_SECONDS", 15)?,
             max_body_bytes: positive_size(source, "REMIND_MAX_BODY_BYTES", 1_048_576)?,
             max_concurrent_requests: parse_or(source, "REMIND_MAX_CONCURRENT_REQUESTS", "1024")?,
-            shutdown_timeout: duration_secs(source, "REMIND_SHUTDOWN_TIMEOUT_SECONDS", 30)?,
+            shutdown_timeout: duration_secs(source, "REMIND_SHUTDOWN_TIMEOUT_SECONDS", 20)?,
         };
 
         let database = database_settings(source, DatabaseProfile::Runtime)?;
@@ -501,7 +496,6 @@ impl Settings {
         Self::from_source(&Values(BTreeMap::from([
             ("REMIND_DATABASE_URL", database_url.to_owned()),
             (ACCOUNTS_BACKEND_NAME, accounts_url.to_owned()),
-            (ACCOUNTS_NAME, accounts_url.to_owned()),
             ("REMIND_APP_SECRET", "sa_app_remind_test_secret".to_owned()),
             (
                 "REMIND_ACCOUNTS_WEBHOOK_SECRET",
@@ -587,7 +581,7 @@ fn database_settings(
             "REMIND_DATABASE_MAX_CONNECTIONS",
             "REMIND_DATABASE_ACQUIRE_TIMEOUT_SECONDS",
             "REMIND_DATABASE_STATEMENT_TIMEOUT_SECONDS",
-            "16",
+            "5",
             3,
             10,
         ),
@@ -669,7 +663,7 @@ fn accounts_settings(
     source: &impl ConfigSource,
     environment: RuntimeEnvironment,
 ) -> Result<AccountsSettings, SettingsError> {
-    let (backend_url, issuer) = accounts_addresses(source, environment)?;
+    let backend_url = accounts_backend(source, environment)?;
     let app_id = value_or(source, "REMIND_APP_ID", DEFAULT_APP_ID);
     if !is_app_id(&app_id) {
         return Err(invalid(
@@ -686,7 +680,6 @@ fn accounts_settings(
     }
     Ok(AccountsSettings {
         backend_url,
-        issuer,
         app_id,
         app_secret,
         webhook_secrets,
@@ -696,31 +689,15 @@ fn accounts_settings(
     })
 }
 
-/// Where Silicon Accounts is called, and the issuer its tokens carry when that is known here.
-///
-/// The backend is the only address to set for somebody's own Silicon Accounts: the issuer is
-/// then `None` and read from that backend.
-fn accounts_addresses(
+/// Where Silicon Accounts is called.
+fn accounts_backend(
     source: &impl ConfigSource,
     environment: RuntimeEnvironment,
-) -> Result<(Url, Option<String>), SettingsError> {
-    let backend = match service_origin(source, ACCOUNTS_BACKEND_NAME, environment)? {
-        Some(url) => url,
-        None => known(endpoints::ACCOUNTS_BACKEND)?,
-    };
-    let hosted = origin_text(&backend) == endpoints::ACCOUNTS_BACKEND;
-    let issuer = service_origin(source, ACCOUNTS_NAME, environment)?
-        .map(|url| origin_text(&url).to_owned())
-        .or_else(|| hosted.then(|| endpoints::ACCOUNTS.to_owned()));
-    if hosted && issuer.as_deref() != Some(endpoints::ACCOUNTS) {
-        return Err(invalid(
-            ACCOUNTS_NAME,
-            format!(
-                "names another Silicon Accounts than the hosted one; set {ACCOUNTS_BACKEND_NAME} to its backend"
-            ),
-        ));
+) -> Result<Url, SettingsError> {
+    match service_origin(source, ACCOUNTS_BACKEND_NAME, environment)? {
+        Some(url) => Ok(url),
+        None => known(endpoints::ACCOUNTS_BACKEND),
     }
-    Ok((backend, issuer))
 }
 
 /// Stops at the first variable of [`RENAMED_VARIABLES`] that is still set.
@@ -769,11 +746,6 @@ fn docs_address(source: &impl ConfigSource) -> Result<Url, SettingsError> {
 /// An address of [`crate::endpoints`] as a URL.
 fn known(address: &'static str) -> Result<Url, SettingsError> {
     Url::parse(address).map_err(|_| invalid("endpoints", "a built-in address is not a URL"))
-}
-
-/// An origin without its trailing slash, as tokens and [`crate::endpoints`] write it.
-fn origin_text(url: &Url) -> &str {
-    url.as_str().trim_end_matches('/')
 }
 
 /// Reads a service's origin when it is set: https, or http only for this machine.
@@ -867,14 +839,13 @@ pub fn lookup_settings_from_env(
         return Ok(None);
     }
     refuse_renamed(&source)?;
-    let (backend_url, issuer) = accounts_addresses(&source, environment)?;
+    let backend_url = accounts_backend(&source, environment)?;
     let app_id = value_or(&source, "REMIND_APP_ID", DEFAULT_APP_ID);
     if !is_app_id(&app_id) {
         return Err(invalid("REMIND_APP_ID", "must be an app id"));
     }
     Ok(Some(AccountsSettings {
         backend_url,
-        issuer,
         app_id,
         app_secret: required_secret(&source, "REMIND_APP_SECRET")?,
         webhook_secrets: Vec::new(),
@@ -1279,7 +1250,6 @@ mod tests {
 
     use super::{
         ConfigSource, MigrationSettings, ProofIssuers, RuntimeEnvironment, Settings, SettingsError,
-        endpoints, origin_text,
     };
 
     struct MapSource(BTreeMap<&'static str, String>);
@@ -1344,10 +1314,6 @@ mod tests {
             "https://backend.accounts.teamofsilicons.com/"
         );
         assert_eq!(
-            settings.accounts.issuer.as_deref(),
-            Some("https://accounts.teamofsilicons.com")
-        );
-        assert_eq!(
             settings.docs_url.as_str(),
             "https://docs.remind.teamofsilicons.com/"
         );
@@ -1408,66 +1374,6 @@ mod tests {
         assert_eq!(
             rejected(&source).map(|(name, _)| name),
             Some("SILICON_ACCOUNTS_BACKEND_URL")
-        );
-
-        let mut source = valid_source();
-        source.0.extend([
-            (
-                "SILICON_ACCOUNTS_BACKEND_URL",
-                "http://127.0.0.1:9589".to_owned(),
-            ),
-            ("SILICON_ACCOUNTS_URL", "http://localhost:9590".to_owned()),
-        ]);
-        let settings = Settings::from_source(&source)?;
-        assert_eq!(
-            settings.accounts.backend_url.as_str(),
-            "http://127.0.0.1:9589/"
-        );
-        assert_eq!(
-            settings.accounts.issuer.as_deref(),
-            Some("http://localhost:9590")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn the_backend_address_alone_is_enough_for_ones_own_accounts() -> Result<(), SettingsError> {
-        let addresses = |pairs: &[(&'static str, &str)]| {
-            let mut source = valid_source();
-            for (name, value) in pairs {
-                source.0.insert(name, (*value).to_owned());
-            }
-            let accounts = Settings::from_source(&source)?.accounts;
-            Ok::<_, SettingsError>((
-                origin_text(&accounts.backend_url).to_owned(),
-                accounts.issuer,
-            ))
-        };
-        let own = "https://backend.accounts.example";
-        assert_eq!(
-            addresses(&[("SILICON_ACCOUNTS_BACKEND_URL", own)])?,
-            (own.to_owned(), None),
-            "the issuer is read from that backend"
-        );
-        let hosted = (
-            endpoints::ACCOUNTS_BACKEND.to_owned(),
-            Some(endpoints::ACCOUNTS.to_owned()),
-        );
-        assert_eq!(addresses(&[])?, hosted);
-        assert_eq!(
-            addresses(&[("SILICON_ACCOUNTS_BACKEND_URL", endpoints::ACCOUNTS_BACKEND)])?,
-            hosted
-        );
-        assert_eq!(
-            addresses(&[
-                ("SILICON_ACCOUNTS_BACKEND_URL", own),
-                ("SILICON_ACCOUNTS_URL", "https://accounts.example"),
-            ])?,
-            (own.to_owned(), Some("https://accounts.example".to_owned()))
-        );
-        assert!(
-            addresses(&[("SILICON_ACCOUNTS_URL", "https://accounts.example")]).is_err(),
-            "one's own issuer never goes with the hosted backend"
         );
         Ok(())
     }

@@ -249,7 +249,10 @@ async fn online_linking_checks_each_account_with_silicon_accounts() -> anyhow::R
             .mount(&accounts)
             .await;
     }
-    let gateway = AccountsGateway::new(&crate::test_support::accounts_settings(&accounts.uri())?)?;
+    let gateway = AccountsGateway::new(
+        &crate::test_support::accounts_settings(&accounts.uri())?,
+        crate::infrastructure::limits::SharedLimits::new(database.pool.clone()),
+    )?;
     let mismatched =
         parse_mapping("si:orphan,Carb\n").map_err(|errors| anyhow::anyhow!("{errors:?}"))?;
     let report = link_identities(
