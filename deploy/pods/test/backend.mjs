@@ -97,6 +97,7 @@ await run({
     await ways("GET /auth/me", "/auth/me", { token: scout }, {
       ok: 200, check: has("si:scout"), other: [200, { token: mallory }, {}, lacks("si:scout")], wrong: [401, { token: "nonsense" }],
     });
+    await way("GET /auth/me", "normal", 200, "/auth/me", { token: scout }, has("https://backend.accounts.teamofsilicons.com/v1/photos/a.png"));
     await ways("GET /silicons", "/silicons", { token: ada }, {
       ok: 200, check: has("si:scout"), other: [200, { token: eve }, {}, lacks("si:scout")], wrong: [422, {}, { path: "/silicons?limit=nonsense" }],
     });

@@ -53,8 +53,8 @@ optional:
   - REMIND_TEST_DATABASE_URL
   - REMIND_POSTMARK_SERVER_TOKEN
 
-# With a wrong token the mail service refuses the bug reports, so nobody gets a mail. This does not
-# stop reminders: with a copy of live data, practice runs with 0 workers (deploy/pods/README.md).
+# With a wrong token the mail service refuses the bug reports, so nobody gets a mail. Only the closed
+# network of a practice copy stops reminders to Ting and webhooks (deploy/pods/README.md).
 practice_stand_ins: [REMIND_POSTMARK_SERVER_TOKEN]
 
 calls: [accounts, ting]
@@ -62,11 +62,11 @@ size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi }
 scale: { min: 1, max: 6, cpu_percent: 70 }
 
 workers:
-  # Sends the reminders. Two, so that they keep going out while one restarts or its machine fails.
+  # Sends the reminders. After a crash, what is due waits until the next one runs, and nothing is lost.
   - name: worker
     command: ["/remind-worker"]
     size: { cpu: 50m, memory: 64Mi, memory_limit: 256Mi }
-    scale: { min: 2, max: 3, cpu_percent: 70 }
+    scale: { min: 1, max: 3, cpu_percent: 70 }
     health: true
 
 live_connections: false

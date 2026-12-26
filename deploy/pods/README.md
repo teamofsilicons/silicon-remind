@@ -14,9 +14,11 @@ One image, two programs:
 | program | what it does | copies |
 | --- | --- | --- |
 | `/server serve` | the API on port 8080 | 1 to 6 |
-| `/remind-worker` | sends the reminders, and cleans up | 2 or 3 |
+| `/remind-worker` | sends the reminders, and cleans up | 1 to 3 |
 
-There are always two workers, so that reminders keep going out while one of them restarts or its machine fails.
+One copy of each is enough: after an update or a crash the next copy goes on where the last one stopped, and nothing is
+lost. Only after a crash, what was being sent in that very moment can arrive twice, with the same id. More copies can
+run next to each other when there is much to do.
 `/server migrate` updates the databases once before an update; the programs never do that themselves. Only this command
 gets the addresses of the database's owner (`migrate_secrets`). `/remind-worker --register-ting` tells Ting about Remind's
 kind of message, once per release that changes it.
@@ -28,18 +30,33 @@ runs in containers of its own network with PostgreSQL 18, against small stand-in
 removed at the end. A test only passes when every one of its steps ran.
 
 ```sh
-deploy/pods/test.sh IMAGE           # everything: this is what has to pass before anything goes live
-deploy/pods/two-copies.sh IMAGE     # only the two APIs and two workers together
-deploy/pods/backend-test.sh IMAGE   # only every API call of openapi.yaml in four ways, and the timed work
+deploy/pods/test.sh IMAGE           # all four at the same time: this has to pass before anything goes live
+deploy/pods/restart.sh IMAGE        # one API and one worker: stopped, killed, and started with nothing kept
+deploy/pods/migrate-test.sh IMAGE   # an empty database, and a full one of version 0.7.2
+deploy/pods/backend-test.sh IMAGE   # every API call of openapi.yaml in four ways, and the timed work
+deploy/pods/two-copies.sh IMAGE     # two APIs and two workers together
 ```
 
-With `OLD_IMAGE=silicon-remind:old` in front, the version before also runs next to the new tables.
+What `restart.sh` checks, with 40 reminders of three slow sends each:
+
+| step | what must be true |
+| --- | --- |
+| `begin stop`, `end stop` | the worker is told to stop in the middle of a round: it ends by itself within 25 seconds, and a new one sends the rest. Everything arrives once |
+| `begin kill`, `end kill` | the worker is killed in the middle of a round. Everything arrives; only what was being sent in that moment may come a second time, with the same id |
+| `alone`, `late` | reminders become due while there is no worker: they go out once after the start. One that repeats and was missed several times goes out once, not once for each time |
+| `save` | the API is killed while three users save reminders and ask again with the same key: each reminder is there once |
+
+After a kill, reminders that nobody had begun go out as soon as a worker runs. One that was being sent waits until its
+claim ends, at most 60 seconds (`REMIND_WORKER_LEASE_SECONDS`).
+
+`migrate-test.sh` fills every table of 0.7.2 with made-up records, on PostgreSQL 18 and on 17, where the live records
+still are. After `migrate`, every row must be exactly as before, in the test environments too.
 
 What `two-copies.sh` checks:
 
 | step | what must be true |
 | --- | --- |
-| before the copies start | a database with an unknown certificate is refused; `migrate` works on PostgreSQL 17 and 18, and a second time |
+| before the copies start | a database with an unknown certificate is refused, and `migrate` works a second time |
 | `shared` | what one API saves, the other reads at once; the same for a sign-out and for an event that comes twice |
 | `zones` | a reminder at 9 o'clock in New York and Kolkata gets the right time from the image's time zone files |
 | `many` | 300 reminders due at once: Ting and each of two webhooks get every one exactly once, from both workers |
@@ -51,7 +68,9 @@ What `two-copies.sh` checks:
 | `stop_api` | an API is stopped in the middle of requests: none fails |
 | `restarted` | all copies are new: everything is still there |
 
-Remind has no live connections, so that point of the standard is left out.
+With `OLD_IMAGE=silicon-remind:old` in front, version 0.7.2 also runs next to the new tables, and must send the slow
+webhooks more than once: that is the fault this version fixes. Remind has no live connections, so that point of the
+standard is left out.
 
 ## What surprises people
 
@@ -67,9 +86,10 @@ Remind has no live connections, so that point of the standard is left out.
   `remind_runtime` its rights, for tables that come later too.
 - **The encryption keys must move unchanged.** Without the same `REMIND_ENCRYPTION_KEYRING`, saved webhook addresses and
   the keys of test environments cannot be read any more.
-- **Practice with a copy of live data runs with 0 workers.** As soon as a worker starts, it sends what is due to Ting and
-  webhooks: real people and Silicons would get their reminders a second time. The harmless value for
-  `REMIND_POSTMARK_SERVER_TOKEN` (`practice_stand_ins`) only stops the mails with bug reports.
+- **A practice copy gets no real secrets and no way out.** The closed network is what protects people: a worker sends what
+  is due as soon as it starts. It can run there, but its sends fail, and failed reminders in a practice copy mean
+  nothing. Every secret is made up in the right format, also the encryption keys, so saved webhook addresses cannot be
+  read there.
 - **`silicon-accounts-client` comes from a fixed commit** until version 0.10.0 is published. Put the normal version back
   into `Cargo.toml` and `crates/client/Cargo.toml` before anything goes to crates.io, which refuses a git address.
 - **The worker needs `REMIND_WORKER_OPERATIONAL_BIND_ADDR=0.0.0.0:8080`** in a pod. Without it, it answers its health

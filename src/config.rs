@@ -1247,6 +1247,7 @@ mod tests {
     use std::{collections::BTreeMap, net::SocketAddr};
 
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use secrecy::ExposeSecret as _;
 
     use super::{
         ConfigSource, MigrationSettings, ProofIssuers, RuntimeEnvironment, Settings, SettingsError,

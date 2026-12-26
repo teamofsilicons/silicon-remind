@@ -1,4 +1,4 @@
-# Shared by two-copies.sh and backend-test.sh: a database, the stand-ins and the copies of Remind,
+# Shared by the test scripts of this folder: a database, the stand-ins and the copies of Remind,
 # all in containers of their own network. Nothing is opened on this computer's network, and
 # everything is removed at the end, also after a failure. Needs docker, bash and openssl.
 # The first argument of the script that uses this is the finished image to test.
@@ -109,7 +109,9 @@ SETTINGS=(
   -e REMIND_ENCRYPTION_CURRENT_VERSION=1 -e "REMIND_ENCRYPTION_KEYRING=$KEYRING"
   -e SILICON_ACCOUNTS_BACKEND_URL=http://accounts.localhost:9000
   -e SILICON_TING_BACKEND_URL=http://ting.localhost:9000
-  # A short claim: ten webhooks of 2.5 s take longer than it.
+)
+# A short claim, for the tests that have to outlast it: ten webhooks of 2.5 s take longer.
+SHORT=(
   -e REMIND_WORKER_LEASE_SECONDS=18 -e REMIND_WEBHOOK_REQUEST_TIMEOUT_MS=4000
   -e REMIND_DATABASE_ACQUIRE_TIMEOUT_SECONDS=2 -e REMIND_DATABASE_STATEMENT_TIMEOUT_SECONDS=2
   -e REMIND_RETRY_BASE_DELAY_SECONDS=2
@@ -129,7 +131,7 @@ migrate() { # [HOST]
     -e "REMIND_MIGRATOR_DATABASE_URL=$(address remind_owner remind "${1:-db}")" \
     -e "REMIND_TEST_MIGRATOR_DATABASE_URL=$(address remind_testing remind_testing "${1:-db}")" "$IMAGE" migrate
 }
-grants() { docker exec -i "$RUN-db" psql -X -q -v ON_ERROR_STOP=1 -U remind_owner -d remind <"$ROOT/deploy/runtime-grants.sql"; }
+grants() { docker exec -i "$RUN-db" psql -X -q -v ON_ERROR_STOP=1 -U remind_owner -d remind <"$ROOT/deploy/runtime-grants.sql" || die "no rights for remind_runtime"; }
 copies() {
   api 1 && api 2 && worker 1 && worker 2 || die "a copy does not start"
   step two-copies ready "http://$RUN-"{api-1,api-2,worker-1,worker-2}":8080/readyz"

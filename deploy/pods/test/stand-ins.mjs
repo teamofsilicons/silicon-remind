@@ -91,7 +91,7 @@ async function answer(request, url, body) {
     if (!account) return notFound;
     return [200, {
       membership_id: `remind:${account.uuid}`, uuid: account.uuid, kind: account.kind, id: account.id,
-      display_name: account.name, pfp_url: "https://example.test/photo.png", status: "active",
+      display_name: account.name, pfp_url: "https://accounts.teamofsilicons.com/v1/photos/a.png", status: "active",
       account_status: "active", source: "signin", granted_scopes: ["profile"], external_id: null,
       first_signed_in_at: null, last_signed_in_at: null,
     }];

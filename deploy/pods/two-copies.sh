@@ -6,6 +6,7 @@
 #   OLD_IMAGE=silicon-remind:old deploy/pods/two-copies.sh IMAGE   # also: the version before next to this one
 set -u
 source "$(dirname "$0")/test/start.sh"
+SETTINGS+=("${SHORT[@]}")
 
 # A database whose certificate another authority signed must be refused.
 if CHECKED=${CHECKED/rds/other} migrate >"$WORK/refused" 2>&1; then
@@ -15,11 +16,6 @@ elif grep -qi 'certificate' "$WORK/refused"; then
 else
   fail "another problem than the certificate: $(tail -3 "$WORK/refused")"
 fi
-
-# The live database is still version 17: the same tables must work there.
-database "$RUN-db17" db17 postgres:17-alpine /var/lib/postgresql/data
-if migrate db17 >"$WORK/migrate" 2>&1; then pass "migrate on PostgreSQL 17"; else fail "migrate on PostgreSQL 17: $(tail -5 "$WORK/migrate")"; fi
-docker rm -f -v "$RUN-db17" >/dev/null
 
 if [ -n "${OLD_IMAGE:-}" ]; then
   # As it will be live: the tables and the rights of the old version, then this version's tables.
@@ -88,7 +84,7 @@ docker rm -f "$RUN-"{api-1,api-2,worker-1,worker-2} >/dev/null
 copies
 step two-copies restarted
 
-# 3 before the copies start, twice all copies ready, 11 tests and 2 stops; 2 more with the old version.
-steps=18
-[ -z "${OLD_IMAGE:-}" ] || steps=20
+# 2 before the copies start, twice all copies ready, 11 tests and 2 stops; 2 more with the old version.
+steps=17
+[ -z "${OLD_IMAGE:-}" ] || steps=19
 finish "$steps"

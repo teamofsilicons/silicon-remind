@@ -5,6 +5,7 @@
 #   deploy/pods/backend-test.sh IMAGE
 set -u
 source "$(dirname "$0")/test/start.sh"
+SETTINGS+=("${SHORT[@]}")
 
 migrate >"$WORK/migrate" 2>&1 || die "migrate: $(tail -5 "$WORK/migrate")"
 grants
