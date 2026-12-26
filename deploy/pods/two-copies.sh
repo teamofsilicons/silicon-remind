@@ -10,8 +10,13 @@ source "$(dirname "$0")/test/start.sh"
 
 # The certificate of the database. The image holds the authorities of Amazon's databases; one that
 # somebody else signed must be refused, and accepted once its own authority is named.
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=db -addext subjectAltName=DNS:db \
-  -keyout "$WORK/key.pem" -out "$WORK/cert.pem" 2>/dev/null
+{
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Authority of this test" -keyout "$WORK/ca-key.pem" -out "$WORK/ca.pem"
+  openssl req -newkey rsa:2048 -nodes -subj /CN=db -keyout "$WORK/key.pem" -out "$WORK/request.pem"
+  printf 'subjectAltName=DNS:db\n' >"$WORK/names"
+  openssl x509 -req -days 2 -in "$WORK/request.pem" -CA "$WORK/ca.pem" -CAkey "$WORK/ca-key.pem" -CAcreateserial \
+    -extfile "$WORK/names" -out "$WORK/cert.pem"
+} >"$WORK/openssl" 2>&1 || die "no certificate: $(tail -3 "$WORK/openssl")"
 for file in key cert; do docker cp "$WORK/$file.pem" "$RUN-db:/tmp/$file.pem" >/dev/null; done
 docker exec "$RUN-db" sh -c 'cp /tmp/key.pem /tmp/cert.pem /var/lib/postgresql/ && chown postgres /var/lib/postgresql/*.pem && chmod 600 /var/lib/postgresql/key.pem'
 sql "ALTER SYSTEM SET ssl_cert_file='/var/lib/postgresql/cert.pem'" postgres
@@ -37,7 +42,7 @@ if [ -n "${OLD_IMAGE:-}" ]; then
     || die "the old version cannot make its tables"
   grants
 fi
-docker run --rm -i -v "$RUN-ca:/ca" node:24-alpine sh -c 'cat >/ca/ca.pem' <"$WORK/cert.pem"
+docker run --rm -i -v "$RUN-ca:/ca" node:24-alpine sh -c 'cat >/ca/ca.pem' <"$WORK/ca.pem"
 MIGRATOR="$OWNER/ca/ca.pem" migrate "$IMAGE" -v "$RUN-ca:/ca:ro" >"$WORK/migrate" 2>&1 || die "migrate: $(tail -5 "$WORK/migrate")"
 migrate "$IMAGE" >"$WORK/migrate" 2>&1 || die "migrate a second time: $(tail -5 "$WORK/migrate")"
 say "PASS migrate over a checked connection, and once more without a change"

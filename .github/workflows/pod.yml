@@ -42,6 +42,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked --workspace --all-targets --all-features --no-fail-fast
+        if: ${{ !cancelled() }}
       - run: python3 deploy/aws/test_bootstrap_grants.py
       - run: python3 scripts/sync-package-docs.py --check
 
@@ -51,13 +52,27 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: docker build --tag silicon-remind:pod .
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: silicon-remind:pod
+          cache-from: type=gha,scope=pod
+          cache-to: type=gha,scope=pod,mode=max
       # 0.7.2, which is live: during the update it runs next to the new tables.
       - uses: actions/checkout@v4
         with:
           ref: e3d909d35f18c9718483f268ff513e2d0363fc63
           path: old
-      - run: docker build --target runtime --tag silicon-remind:old old
+      - uses: docker/build-push-action@v6
+        with:
+          context: old
+          target: runtime
+          load: true
+          tags: silicon-remind:old
+          cache-from: type=gha,scope=old
+          cache-to: type=gha,scope=old,mode=max
       - run: IMAGE=silicon-remind:pod OLD_IMAGE=silicon-remind:old deploy/pods/two-copies.sh
       - run: IMAGE=silicon-remind:pod deploy/pods/backend-test.sh
         if: ${{ !cancelled() }}

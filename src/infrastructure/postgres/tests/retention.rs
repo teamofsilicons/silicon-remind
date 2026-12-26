@@ -447,7 +447,7 @@ async fn expired_archives_are_hidden_and_cannot_resume_delivery() -> anyhow::Res
             .is_empty()
     );
     assert!(
-        !database
+        database
             .repository
             .renew_delivery_lease(
                 leased,
@@ -457,7 +457,7 @@ async fn expired_archives_are_hidden_and_cannot_resume_delivery() -> anyhow::Res
                 None
             )
             .await?
-            .is_some()
+            .is_none()
     );
     assert!(matches!(
         database
