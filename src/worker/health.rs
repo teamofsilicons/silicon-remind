@@ -10,13 +10,14 @@ use axum::{
 use serde::Serialize;
 use sqlx::PgPool;
 
-use crate::{infrastructure::postgres, metrics::Metrics};
+use crate::{infrastructure::postgres, metrics::Metrics, shutdown::Stopping};
 
 #[derive(Clone, Debug)]
 struct OperationalState {
     pool: PgPool,
     metrics: Metrics,
     tests: Option<crate::infrastructure::testing::TestEnvironments>,
+    stopping: Stopping,
 }
 
 /// Builds the worker's unauthenticated, operational-only HTTP surface.
@@ -24,8 +25,11 @@ pub(crate) fn router(
     pool: PgPool,
     metrics: Metrics,
     tests: Option<crate::infrastructure::testing::TestEnvironments>,
+    stopping: Stopping,
 ) -> Router {
     Router::new()
+        .route("/healthz", get(live))
+        .route("/readyz", get(can_work))
         .route("/health/live", get(live))
         .route("/health/ready", get(ready))
         .route("/metrics", get(metrics_response))
@@ -33,6 +37,7 @@ pub(crate) fn router(
             pool,
             metrics,
             tests,
+            stopping,
         })
 }
 
@@ -40,27 +45,41 @@ async fn live() -> Json<HealthResponse> {
     Json(HealthResponse::healthy())
 }
 
+/// For a pod: asks only Remind's own database, so that a neighbour or a missing test database
+/// never takes a worker out, and says no as soon as the worker is stopping.
+async fn can_work(State(state): State<OperationalState>) -> Response {
+    if state.stopping.is_stopping() {
+        return unavailable();
+    }
+    main_database(&state).await
+}
+
+/// What the server Remind runs on today asks: the test database counts too.
 async fn ready(State(state): State<OperationalState>) -> Response {
     if let Some(tests) = &state.tests
         && tests.health_check().await.is_err()
     {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(HealthResponse::unavailable()),
-        )
-            .into_response();
+        return unavailable();
     }
+    main_database(&state).await
+}
+
+async fn main_database(state: &OperationalState) -> Response {
     match postgres::health_check(&state.pool).await {
         Ok(()) => live().await.into_response(),
         Err(error) => {
             tracing::warn!(error = %error, "worker readiness check failed");
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(HealthResponse::unavailable()),
-            )
-                .into_response()
+            unavailable()
         }
     }
+}
+
+fn unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(HealthResponse::unavailable()),
+    )
+        .into_response()
 }
 
 async fn metrics_response(State(state): State<OperationalState>) -> Response {
@@ -138,11 +157,14 @@ mod tests {
         let address = listener.local_addr()?;
         let (shutdown_sender, shutdown_receiver) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            axum::serve(listener, router(pool, metrics, None))
-                .with_graceful_shutdown(async {
-                    let _ = shutdown_receiver.await;
-                })
-                .await
+            axum::serve(
+                listener,
+                router(pool, metrics, None, crate::shutdown::Stopping::default()),
+            )
+            .with_graceful_shutdown(async {
+                let _ = shutdown_receiver.await;
+            })
+            .await
         });
 
         let client = reqwest::Client::new();

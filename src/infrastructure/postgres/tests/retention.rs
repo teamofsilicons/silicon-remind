@@ -449,8 +449,15 @@ async fn expired_archives_are_hidden_and_cannot_resume_delivery() -> anyhow::Res
     assert!(
         !database
             .repository
-            .delivery_lease_is_live(leased, "expired-lease-worker", now)
+            .renew_delivery_lease(
+                leased,
+                "expired-lease-worker",
+                now,
+                std::time::Duration::from_secs(60),
+                None
+            )
             .await?
+            .is_some()
     );
     assert!(matches!(
         database

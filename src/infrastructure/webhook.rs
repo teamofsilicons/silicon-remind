@@ -229,13 +229,14 @@ impl WebhookClient {
                 reason: "Webhook transport failed".to_owned(),
             })?;
         let status = response.status();
-        let _response_body = read_bounded(response, self.max_response_bytes).await?;
-
+        // The status is the answer. Waiting for the body could turn an accepted reminder into a
+        // failed one, which would be sent again.
         if status.is_success() {
             return Ok(WebhookReceipt {
                 event_id: event.execution_id,
             });
         }
+        let _response_body = read_bounded(response, self.max_response_bytes).await?;
 
         let reason = bounded_reason(format!("Webhook returned HTTP {}", status.as_u16()));
         if is_retryable_status(status) {

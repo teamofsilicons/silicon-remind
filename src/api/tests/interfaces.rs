@@ -4,7 +4,7 @@ use axum::body::Body;
 use chrono::Utc;
 use http::{Request, StatusCode};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tower::ServiceExt as _;
 use wiremock::{
     Mock, ResponseTemplate,
@@ -13,7 +13,6 @@ use wiremock::{
 
 use super::Harness;
 use crate::{
-    application::ports::SystemClock,
     config::Settings,
     domain::ActorKind,
     infrastructure::webhook::WebhookClient,
@@ -142,7 +141,6 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
             max_concurrency: 1,
             retry: settings.retry,
         },
-        Arc::new(SystemClock),
         Metrics::new(),
     )
     .with_ting(state.ting.clone());
@@ -155,7 +153,7 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
     tick().await?;
     let page = h.send("GET", &history, Some(&token), None, &[]).await?.1;
     let item = &page["items"][0];
-    assert_eq!(item["status"], "delivered");
+    assert_eq!(item["status"], "delivered", "{item}");
     assert_eq!(item["ting_status"], "accepted");
     assert_eq!(item["webhook_status"], "none");
     assert!(item["hook_event_id"].is_null());

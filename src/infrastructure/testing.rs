@@ -23,14 +23,23 @@ use sqlx::{
     AssertSqlSafe, FromRow, PgPool, Postgres, Transaction,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
 mod worker_admission;
 
 static CONTROL_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./testing/migrations");
-const MAX_CACHED_TEST_POOLS: usize = 4;
+/// Connections one process uses for admissions. Each admitted request or worker cycle holds one
+/// until it is done, so no more environments than this are ever in use at the same time.
+const CONTROL_CONNECTIONS: u32 = 3;
+/// Environments with an open pool. As many as can be admitted at once, so an idle one can always
+/// make room: a process never opens more than 3 + 3 x 2 = 9 connections to the test database.
+const MAX_CACHED_TEST_POOLS: usize = 3;
+/// Connections per environment.
+const ENVIRONMENT_CONNECTIONS: u32 = 2;
+/// How long an admission waits for its turn. Nothing is held while waiting.
+const ADMISSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Environments Remind manages itself (not dormant IAM/Honeycomb ones).
 const MANAGED: &str = "iam_control_version IS NULL";
@@ -112,7 +121,20 @@ pub struct TestEnvironments {
     control: PgPool,
     database: DatabaseSettings,
     cipher: SecretCipherKeyring,
-    pools: Arc<Mutex<HashMap<Uuid, PgPool>>>,
+    pools: Arc<Mutex<HashMap<Uuid, EnvironmentPool>>>,
+}
+
+/// An environment's connections, and who still uses them: every lease holds a clone of `users`.
+#[derive(Clone)]
+struct EnvironmentPool {
+    connections: PgPool,
+    users: Arc<()>,
+}
+
+impl EnvironmentPool {
+    fn is_idle(&self) -> bool {
+        Arc::strong_count(&self.users) == 1
+    }
 }
 
 impl std::fmt::Debug for TestEnvironments {
@@ -127,6 +149,7 @@ pub struct EnvironmentLease {
     pub environment: TestEnvironment,
     /// Isolated data pool.
     pub pool: PgPool,
+    user: Arc<()>,
     guard: Transaction<'static, Postgres>,
 }
 
@@ -141,22 +164,31 @@ impl EnvironmentLease {
             sqlx::query("UPDATE public.testing_environments SET last_activity_at = clock_timestamp() WHERE id = $1 AND deleted_at IS NULL")
                 .bind(self.environment.id).execute(&mut *self.guard).await?;
         }
+        // First let go of the pool, then make room for the next admission.
+        drop(self.user);
         self.guard.commit().await?;
         Ok(())
     }
 }
 
 impl TestEnvironments {
-    /// Connects to an already migrated control database.
+    /// Uses an already migrated control database. Connects with the first request that needs it,
+    /// so an absent test database stops nothing else.
     ///
     /// # Errors
     ///
-    /// Returns a connection error for the shared testing database.
-    pub async fn connect(
+    /// Returns an error for a malformed address.
+    pub fn connect(
         database: &DatabaseSettings,
         cipher: SecretCipherKeyring,
     ) -> Result<Self, AppError> {
-        let control = super::postgres::connect(database).await?;
+        let limit = NonZeroU32::new(CONTROL_CONNECTIONS).unwrap_or(NonZeroU32::MIN);
+        let control = super::postgres::connect_lazy(&DatabaseSettings {
+            max_connections: database.max_connections.min(limit),
+            min_connections: 0,
+            acquire_timeout: database.acquire_timeout.max(ADMISSION_TIMEOUT),
+            ..database.clone()
+        })?;
         Ok(Self {
             control,
             database: database.clone(),
@@ -416,17 +448,13 @@ impl TestEnvironments {
 }
 
 impl TestEnvironments {
-    /// Admits a key-bearing request, rechecking active state under the lock.
+    /// The active environment behind a key, without entering it.
     ///
     /// # Errors
     ///
     /// Returns unauthorized for malformed, rotated, unknown or retired keys, or
     /// a database error.
-    pub async fn enter(
-        &self,
-        key: &SecretString,
-        exclusive: bool,
-    ) -> Result<EnvironmentLease, AppError> {
+    pub async fn recognize(&self, key: &SecretString) -> Result<Uuid, AppError> {
         if key.expose_secret().len() != 32
             || !key
                 .expose_secret()
@@ -438,20 +466,27 @@ impl TestEnvironments {
                 "X-Remind-Test-Key must be the 32-character key of an active test environment.",
             ));
         }
-        let unknown = || {
-            AppError::unauthenticated(
-                "test_key_invalid",
-                "No active test environment has this key (it may have been rotated, retired or cleaned up).",
-            )
-        };
         let sql = format!(
-            "SELECT id FROM public.testing_environments WHERE key_hash=$1 AND deleted_at IS NULL AND {MANAGED}"
+            "SELECT id FROM public.testing_environments WHERE key_hash=$1 AND deleted_at IS NULL AND {MANAGED} AND last_activity_at > clock_timestamp() - interval '15 days'"
         );
-        let id: Uuid = sqlx::query_scalar(AssertSqlSafe(sql))
+        sqlx::query_scalar(AssertSqlSafe(sql))
             .bind(hash(key.expose_secret()))
             .fetch_optional(&self.control)
             .await?
-            .ok_or_else(unknown)?;
+            .ok_or_else(unknown_key)
+    }
+
+    /// Admits a key-bearing request, rechecking active state under the lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::recognize`] returns.
+    pub async fn enter(
+        &self,
+        key: &SecretString,
+        exclusive: bool,
+    ) -> Result<EnvironmentLease, AppError> {
+        let id = self.recognize(key).await?;
         let mut tx = self.control.begin().await?;
         lock(&mut tx, id, exclusive).await?;
         let sql = format!(
@@ -462,9 +497,11 @@ impl TestEnvironments {
             .bind(hash(key.expose_secret()))
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or_else(unknown)?;
+            .ok_or_else(unknown_key)?;
+        let pool = self.pool(environment.id).await?;
         Ok(EnvironmentLease {
-            pool: self.pool(environment.id).await?,
+            pool: pool.connections,
+            user: pool.users,
             environment,
             guard: tx,
         })
@@ -486,11 +523,15 @@ impl TestEnvironments {
             .fetch_optional(&mut *tx)
             .await?;
         match row {
-            Some(environment) => Ok(Some(EnvironmentLease {
-                pool: self.pool(environment.id).await?,
-                environment,
-                guard: tx,
-            })),
+            Some(environment) => {
+                let pool = self.pool(environment.id).await?;
+                Ok(Some(EnvironmentLease {
+                    pool: pool.connections,
+                    user: pool.users,
+                    environment,
+                    guard: tx,
+                }))
+            }
             None => Ok(None),
         }
     }
@@ -524,6 +565,7 @@ impl TestEnvironments {
             "identity_links",
             "reminder_viewers",
             "silicon_allowances",
+            "execution_webhook_deliveries",
         ]
         .map(|table| format!("{schema}.{table}"))
         .join(", ");
@@ -574,7 +616,9 @@ impl TestEnvironments {
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;
-                self.pools.lock().await.remove(&id);
+                if let Some(pool) = self.pools.lock().await.remove(&id) {
+                    pool.connections.close().await;
+                }
             } else {
                 sqlx::query("UPDATE public.testing_environments SET key_hash=NULL,deleted_at=last_activity_at+interval '15 days',purge_after=last_activity_at+interval '45 days',version=version+1 WHERE id=$1 AND deleted_at IS NULL AND last_activity_at <= clock_timestamp()-interval '15 days'")
                     .bind(id).execute(&mut *tx).await?;
@@ -584,21 +628,26 @@ impl TestEnvironments {
         Ok(())
     }
 
-    async fn pool(&self, id: Uuid) -> Result<PgPool, AppError> {
+    async fn pool(&self, id: Uuid) -> Result<EnvironmentPool, AppError> {
         let mut pools = self.pools.lock().await;
         if let Some(pool) = pools.get(&id) {
             return Ok(pool.clone());
         }
-        // Every cached pool can open connections; keep the cache small so a
-        // large fleet of environments cannot exhaust the shared database.
-        if pools.len() >= MAX_CACHED_TEST_POOLS
-            && let Some(oldest) = pools.keys().min().copied()
-        {
-            pools.remove(&oldest);
+        // Every pool can open connections. Closing an idle one first keeps the total bounded.
+        while pools.len() >= MAX_CACHED_TEST_POOLS {
+            let Some(idle) = pools
+                .iter()
+                .find_map(|(id, pool)| pool.is_idle().then_some(*id))
+            else {
+                break;
+            };
+            if let Some(pool) = pools.remove(&idle) {
+                pool.connections.close().await;
+            }
         }
         let options: PgConnectOptions = self.database.url.expose_secret().parse()?;
         let path = schema(id);
-        let pool = PgPoolOptions::new().max_connections(2).min_connections(0)
+        let connections = PgPoolOptions::new().max_connections(ENVIRONMENT_CONNECTIONS).min_connections(0)
             .acquire_timeout(self.database.acquire_timeout).idle_timeout(Duration::from_secs(30))
             .after_connect(move |connection, _| {
                 let path = path.clone();
@@ -607,7 +656,11 @@ impl TestEnvironments {
                         .bind(path).execute(connection).await?;
                     Ok(())
                 })
-            }).connect_with(options).await?;
+            }).connect_lazy_with(options);
+        let pool = EnvironmentPool {
+            connections,
+            users: Arc::default(),
+        };
         pools.insert(id, pool.clone());
         Ok(pool)
     }
@@ -641,6 +694,13 @@ impl TestEnvironments {
             .map_err(|e| AppError::internal("test_credentials", e))?;
         serde_json::to_value(encrypted).map_err(|e| AppError::internal("test_credentials", e))
     }
+}
+
+fn unknown_key() -> AppError {
+    AppError::unauthenticated(
+        "test_key_invalid",
+        "No active test environment has this key (it may have been rotated, retired or cleaned up).",
+    )
 }
 
 fn require_manager(

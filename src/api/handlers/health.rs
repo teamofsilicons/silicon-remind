@@ -19,6 +19,30 @@ pub async fn live() -> Json<HealthResponse> {
     })
 }
 
+/// For a pod: asks only Remind's own database, so that a slow neighbour or a missing test
+/// database never takes every copy out, and says no as soon as this copy is stopping.
+///
+/// # Errors
+///
+/// Returns dependency unavailable while stopping or when PostgreSQL does not answer.
+pub async fn can_serve(State(state): State<ApiState>) -> Result<Json<HealthResponse>, AppError> {
+    if state.stopping.is_stopping() {
+        return Err(AppError::DependencyUnavailable {
+            dependency: "stopping",
+        });
+    }
+    main_database(&state).await?;
+    Ok(live().await)
+}
+
+async fn main_database(state: &ApiState) -> Result<(), AppError> {
+    postgres::health_check(state.repository.pool())
+        .await
+        .map_err(|_| AppError::DependencyUnavailable {
+            dependency: "postgresql",
+        })
+}
+
 /// Dependency readiness backed by PostgreSQL migration and schema validation.
 ///
 /// # Errors
@@ -26,11 +50,7 @@ pub async fn live() -> Json<HealthResponse> {
 /// Returns dependency unavailable when PostgreSQL does not answer or its schema
 /// does not satisfy the migrations embedded in this binary.
 pub async fn ready(State(state): State<ApiState>) -> Result<Json<HealthResponse>, AppError> {
-    postgres::health_check(state.repository.pool())
-        .await
-        .map_err(|_| AppError::DependencyUnavailable {
-            dependency: "postgresql",
-        })?;
+    main_database(&state).await?;
     if let Some(tests) = &state.tests {
         tests.health_check().await?;
     }

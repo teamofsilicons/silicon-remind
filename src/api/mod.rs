@@ -24,9 +24,11 @@ use crate::{
         accounts::AccountsGateway,
         crypto::SecretCipherKeyring,
         identity::IdentityStore,
+        limits::SharedLimits,
         postgres::{self, PostgresRepository},
     },
     metrics::Metrics,
+    shutdown::Stopping,
 };
 
 mod budget;
@@ -58,6 +60,7 @@ pub struct ApiState {
     pub(crate) metrics: Metrics,
     pub(crate) request_timeout: Duration,
     pub(crate) request_budget: budget::RequestBudget,
+    pub(crate) stopping: Stopping,
 }
 
 impl ApiState {
@@ -70,7 +73,8 @@ impl ApiState {
     pub fn new(settings: &Settings, pool: PgPool) -> anyhow::Result<Self> {
         crate::logging::install_tls_provider();
         let repository = PostgresRepository::new(pool.clone());
-        let gateway = AccountsGateway::new(&settings.accounts)?;
+        let limits = SharedLimits::new(pool.clone());
+        let gateway = AccountsGateway::new(&settings.accounts, limits.clone())?;
         let ting = crate::infrastructure::ting::Ting::configured(settings, gateway.clone())?;
         let identity = IdentityStore::new(pool, gateway, settings.accounts.lookup_ttl);
         let schedules = ScheduleService::new(
@@ -104,7 +108,8 @@ impl ApiState {
             .into(),
             metrics: Metrics::new(),
             request_timeout: settings.server.request_timeout,
-            request_budget: budget::RequestBudget::default(),
+            request_budget: budget::RequestBudget::new(limits),
+            stopping: Stopping::default(),
         })
     }
 }
@@ -224,48 +229,53 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         .layer(DefaultBodyLimit::max(settings.server.max_body_bytes))
         .layer(axum_middleware::from_fn(middleware::request_context))
         .layer(axum_middleware::from_fn(middleware::interface_cors))
+        // Outside every layer: they must answer when the server is at its limit of requests.
+        .route("/healthz", get(handlers::health::live))
+        .route("/readyz", get(handlers::health::can_serve))
         .with_state(state)
 }
 
 /// Connects dependencies and serves HTTP until graceful shutdown completes.
 ///
+/// On `SIGTERM`, `/readyz` says no at once, new requests are still answered during `drain`, so
+/// that traffic can move to another copy, and then the running ones are finished. All of it ends
+/// within the shutdown deadline.
+///
 /// # Errors
 ///
 /// Returns startup, listener, server, or shutdown-deadline errors.
-pub async fn serve(settings: Settings) -> anyhow::Result<()> {
+pub async fn serve(settings: Settings, drain: Duration) -> anyhow::Result<()> {
     let pool = postgres::connect(&settings.database).await?;
     let mut state = ApiState::new(&settings, pool.clone())?;
     if let Some(database) = &settings.testing_database {
-        state.tests = Some(
-            crate::infrastructure::testing::TestEnvironments::connect(
-                database,
-                state.encryption.clone(),
-            )
-            .await?,
-        );
+        state.tests = Some(crate::infrastructure::testing::TestEnvironments::connect(
+            database,
+            state.encryption.clone(),
+        )?);
     }
+    let stopping = Stopping::on_signal();
+    state.stopping = stopping.clone();
     let app = router(state, &settings);
     let listener = tokio::net::TcpListener::bind(settings.server.bind_addr).await?;
     tracing::info!(address = %settings.server.bind_addr, "Silicon Remind API listening");
 
-    let (shutdown_sender, shutdown_receiver) = tokio::sync::oneshot::channel::<()>();
+    let drained = stopping.clone();
     let server = axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = shutdown_receiver.await;
+        .with_graceful_shutdown(async move {
+            drained.wait().await;
+            tokio::time::sleep(drain).await;
         })
         .into_future();
-    tokio::pin!(server);
-
+    let deadline = async {
+        stopping.wait().await;
+        tokio::time::sleep(settings.server.shutdown_timeout).await;
+    };
     tokio::select! {
-        result = &mut server => result?,
-        () = crate::shutdown::signal() => {
-            let _ = shutdown_sender.send(());
-            tokio::time::timeout(settings.server.shutdown_timeout, &mut server)
-                .await
-                .map_err(|_| anyhow::anyhow!("HTTP graceful shutdown deadline exceeded"))??;
-        }
+        result = server => result?,
+        () = deadline => anyhow::bail!("HTTP graceful shutdown deadline exceeded"),
     }
-    pool.close().await;
+    // The requests are done; a connection that hangs must not keep the process.
+    let _ = tokio::time::timeout(Duration::from_secs(2), pool.close()).await;
     Ok(())
 }
 

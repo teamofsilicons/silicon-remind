@@ -14,7 +14,7 @@ impl TestEnvironments {
     pub async fn enter_worker_if_pending(
         &self,
         id: Uuid,
-        now: DateTime<Utc>,
+        now: impl Into<Option<DateTime<Utc>>>,
         encryption_key_version: i16,
     ) -> Result<Option<EnvironmentLease>, AppError> {
         let mut tx = self.control.begin().await?;
@@ -36,7 +36,7 @@ impl TestEnvironments {
             .execute(&mut *tx)
             .await?;
         let pending: bool = sqlx::query_scalar(include_str!("worker_pending.sql"))
-            .bind(now)
+            .bind(now.into())
             .bind(encryption_key_version)
             .fetch_one(&mut *tx)
             .await?;

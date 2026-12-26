@@ -89,6 +89,17 @@ impl Harness {
         let accounts = MockServer::start().await;
         let signer = Signer::new(7, "k1")?;
         Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(crate::test_support::discovery(
+                    &accounts.uri(),
+                    &accounts.uri(),
+                )),
+            )
+            .with_priority(10)
+            .mount(&accounts)
+            .await;
+        Mock::given(method("GET"))
             .and(path("/.well-known/jwks.json"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"keys": [signer.jwk()]})))
             .with_priority(10)
@@ -108,19 +119,16 @@ impl Harness {
             settings.ting_url = Some(accounts.uri().parse()?);
         }
         let mut state = super::ApiState::new(&settings, pool.clone())?;
-        state.tests = Some(
-            TestEnvironments::connect(
-                &DatabaseSettings {
-                    url: secrecy::SecretString::from(testing.url.clone()),
-                    max_connections: 4.try_into()?,
-                    min_connections: 0,
-                    acquire_timeout: std::time::Duration::from_secs(5),
-                    statement_timeout: Some(std::time::Duration::from_secs(5)),
-                },
-                state.encryption.clone(),
-            )
-            .await?,
-        );
+        state.tests = Some(TestEnvironments::connect(
+            &DatabaseSettings {
+                url: secrecy::SecretString::from(testing.url.clone()),
+                max_connections: 4.try_into()?,
+                min_connections: 0,
+                acquire_timeout: std::time::Duration::from_secs(5),
+                statement_timeout: Some(std::time::Duration::from_secs(5)),
+            },
+            state.encryption.clone(),
+        )?);
         Ok(Self {
             issuer: accounts.uri(),
             app: super::router(state, &settings),

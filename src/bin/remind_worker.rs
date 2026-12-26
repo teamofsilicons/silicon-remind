@@ -1,7 +1,7 @@
 //! Silicon Remind durable scheduling and webhook delivery process.
 
 use clap::Parser;
-use silicon_remind::{config::Settings, logging, worker};
+use silicon_remind::{commands, worker};
 
 #[derive(Parser)]
 struct Options {
@@ -13,15 +13,7 @@ struct Options {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let options = Options::parse();
-    let _ = dotenvy::dotenv();
-    let settings = Settings::from_env()?;
-    logging::init(&settings)?;
-    for name in silicon_remind::config::retired_variables_present() {
-        tracing::warn!(
-            variable = name,
-            "ignoring a retired variable; Remind signs in with Silicon Accounts now"
-        );
-    }
+    let settings = commands::start()?;
     if options.register_ting {
         return worker::register_ting(&settings).await;
     }

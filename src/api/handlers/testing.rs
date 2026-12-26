@@ -3,6 +3,9 @@
 //! `X-Remind-Test-Key` selects an environment before authentication runs. The
 //! request then authenticates with the caller's real Silicon Accounts token and
 //! reads and writes that environment's isolated data instead of production.
+//!
+//! An admitted request holds one of the few control connections, so it is admitted only once
+//! it is authenticated: no connection waits for Silicon Accounts' answer.
 use crate::{
     api::ApiState,
     domain::{AccountRef, Actor, Relation},
@@ -22,6 +25,33 @@ use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
+
+/// The environment a request asks for with its key, admitted after authentication.
+#[derive(Clone)]
+pub(crate) struct SelectedEnvironment(SecretString);
+
+impl SelectedEnvironment {
+    /// Runs `next` inside the environment, and holds it only for that long.
+    pub(crate) async fn run(&self, state: &ApiState, mut request: Request, next: Next) -> Response {
+        let admitted = match manager(state) {
+            Ok(tests) => tests.enter(&self.0, false).await,
+            Err(error) => Err(error),
+        };
+        let lease = match admitted {
+            Ok(lease) => lease,
+            Err(error) => return error.into_response(),
+        };
+        request.extensions_mut().insert(EnvironmentContext {
+            pool: lease.pool.clone(),
+        });
+        let response = next.run(request).await;
+        let success = response.status().is_success();
+        match lease.finish(success).await {
+            Ok(()) => response,
+            Err(error) => error.into_response(),
+        }
+    }
+}
 
 /// Isolated data access attached after a valid key admitted the request.
 #[derive(Clone)]
@@ -58,6 +88,18 @@ pub async fn select(State(state): State<ApiState>, mut request: Request, next: N
     let cleaning =
         path == "/api/v2/testing-environment/cleanings" && request.method() == http::Method::POST;
     let current = path == "/api/v2/testing-environment" && request.method() == http::Method::GET;
+    if !cleaning && !current {
+        // An unknown key is refused here already; it is checked again when it admits.
+        if let Err(error) = tests.recognize(&key).await {
+            return error.into_response();
+        }
+        let selected = SelectedEnvironment(key);
+        if path == "/api/versions" {
+            return no_store(selected.run(&state, request, next).await);
+        }
+        request.extensions_mut().insert(selected);
+        return no_store(next.run(request).await);
+    }
     let mut lease = match tests.enter(&key, cleaning).await {
         Ok(lease) => lease,
         Err(error) => return error.into_response(),
@@ -67,16 +109,10 @@ pub async fn select(State(state): State<ApiState>, mut request: Request, next: N
             Ok(()) => StatusCode::NO_CONTENT.into_response(),
             Err(error) => return error.into_response(),
         }
-    } else if current {
-        Json(&lease.environment).into_response()
     } else {
-        request.extensions_mut().insert(EnvironmentContext {
-            pool: lease.pool.clone(),
-        });
-        next.run(request).await
+        Json(&lease.environment).into_response()
     };
-    let success = response.status().is_success();
-    if let Err(error) = lease.finish(success).await {
+    if let Err(error) = lease.finish(true).await {
         return error.into_response();
     }
     no_store(response)

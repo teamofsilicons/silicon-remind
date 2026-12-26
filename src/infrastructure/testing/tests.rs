@@ -26,7 +26,7 @@ async fn fixture() -> anyhow::Result<Fixture> {
         )]),
     )?;
     Ok(Fixture {
-        tests: TestEnvironments::connect(&settings, cipher).await?,
+        tests: TestEnvironments::connect(&settings, cipher)?,
         control,
         _database: database,
     })

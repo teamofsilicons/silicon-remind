@@ -25,6 +25,7 @@ mod lifecycle;
 mod retention;
 mod schedules;
 
+pub use delivery::{RenewedLease, WebhookAnswer};
 pub(crate) use lifecycle::{
     OwnerCleanup, cleanup_owner_data, insert_internal_event_receipt, mark_internal_event_processed,
     validate_internal_event,
@@ -419,16 +420,13 @@ fn row_count(count: usize) -> Result<u64, RepositoryError> {
     })
 }
 
-fn lease_deadline(
-    now: DateTime<Utc>,
-    duration: Duration,
-) -> Result<DateTime<Utc>, RepositoryError> {
-    let chrono_duration = chrono::Duration::from_std(duration).map_err(|_| {
-        RepositoryError::InvalidInput("lease duration exceeds supported timestamp range")
-    })?;
-    now.checked_add_signed(chrono_duration)
+/// A positive duration in whole milliseconds, for SQL intervals.
+fn milliseconds(duration: Duration) -> Result<i64, RepositoryError> {
+    i64::try_from(duration.as_millis())
+        .ok()
+        .filter(|milliseconds| *milliseconds > 0)
         .ok_or(RepositoryError::InvalidInput(
-            "lease deadline exceeds supported timestamp range",
+            "a duration must be positive and within the supported range",
         ))
 }
 

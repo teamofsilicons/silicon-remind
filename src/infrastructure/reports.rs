@@ -5,6 +5,8 @@ use sqlx::{FromRow, PgPool};
 use std::time::Duration;
 use uuid::Uuid;
 
+use crate::shutdown::Stopping;
+
 const RECIPIENTS: &str = "saketdev12@gmail.com,shubhastro2@gmail.com,bugs@teamofsilicons.com";
 #[derive(FromRow)]
 struct PendingReport {
@@ -17,7 +19,12 @@ struct PendingReport {
     attempts: i32,
 }
 
-pub(crate) async fn run(pool: PgPool, token: SecretString) -> anyhow::Result<()> {
+/// Mails queued bug reports until the process stops. A mail that is being sent is finished first.
+pub(crate) async fn run(
+    pool: PgPool,
+    token: SecretString,
+    stopping: &Stopping,
+) -> anyhow::Result<()> {
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
@@ -25,7 +32,11 @@ pub(crate) async fn run(pool: PgPool, token: SecretString) -> anyhow::Result<()>
     let mut interval = tokio::time::interval(Duration::from_secs(10));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        interval.tick().await;
+        tokio::select! {
+            biased;
+            () = stopping.wait() => return Ok(()),
+            _ = interval.tick() => {}
+        }
         if let Err(error) =
             deliver_one(&pool, &http, &token, "https://api.postmarkapp.com/email").await
         {
