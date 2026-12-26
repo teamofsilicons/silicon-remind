@@ -122,7 +122,7 @@ POD=(--network "$RUN" -v "$RUN-ca:/certificates:ro" --read-only --cap-drop ALL -
 
 api() { docker run -d --name "$RUN-api-$1" "${POD[@]}" --memory 256m "${SETTINGS[@]}" "$IMAGE" serve >/dev/null; }
 worker() {
-  docker run -d --name "$RUN-worker-$1" "${POD[@]}" --memory 256m "${SETTINGS[@]}" \
+  docker run -d --name "$RUN-worker-$1" "${POD[@]}" --memory 128m "${SETTINGS[@]}" \
     -e REMIND_WORKER_OPERATIONAL_BIND_ADDR=0.0.0.0:8080 --entrypoint /remind-worker "$IMAGE" >/dev/null
 }
 # The addresses of the owner go to this command alone. It runs with the checks of production.

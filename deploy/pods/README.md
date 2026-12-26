@@ -84,6 +84,21 @@ With `OLD_IMAGE=silicon-remind:old` in front, version 0.7.2 also runs next to th
 webhooks more than once: that is the fault this version fixes. Remind has no live connections, so that point of the
 standard is left out.
 
+## What was measured
+
+On GitHub's ARM machines, 26 December 2026. The sizes in [../pod.yaml](../pod.yaml) come from these numbers, with room above.
+
+| what | result |
+| --- | --- |
+| image | 60 MB |
+| memory of one copy when idle | 4 MB, API and worker |
+| highest memory of the API | 62 MB, with 50 requests at once in test environments and outside |
+| highest memory of the worker | 8 MB, while 300 reminders went out |
+| database connections of one copy | 14 at most |
+| 500 missed reminders with one worker | all out 16 seconds after its start |
+| after a hard kill, a reminder nobody had begun | goes out within 5 seconds after the new worker starts |
+| after a hard kill, one that was being sent | goes on after 60 to 62 seconds, when its claim ends |
+
 ## What surprises people
 
 - **Database connections.** Each copy opens at most 5 to the main database (`REMIND_DATABASE_MAX_CONNECTIONS`) and, only

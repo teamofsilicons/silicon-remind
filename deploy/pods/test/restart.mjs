@@ -124,8 +124,8 @@ await run({
           if (answer.status !== 201) failed += 1;
           return answer.status === 201;
         });
-        if (n === 30) writeFileSync("/tmp/busy", "yes");
-        await pause(40);
+        if (n === 15) writeFileSync("/tmp/busy", "yes"); // the kill comes a moment after this
+        await pause(120);
       }
     };
     await Promise.all([user(), user(), user()]);

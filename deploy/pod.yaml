@@ -58,14 +58,14 @@ optional:
 practice_stand_ins: [REMIND_POSTMARK_SERVER_TOKEN]
 
 calls: [accounts, ting]
-size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi }
+size: { cpu: 100m, memory: 96Mi, memory_limit: 256Mi }
 scale: { min: 1, max: 6, cpu_percent: 70 }
 
 workers:
   # Sends the reminders. After a crash, what is due waits until the next one runs, and nothing is lost.
   - name: worker
     command: ["/remind-worker"]
-    size: { cpu: 50m, memory: 64Mi, memory_limit: 256Mi }
+    size: { cpu: 50m, memory: 32Mi, memory_limit: 128Mi }
     scale: { min: 1, max: 3, cpu_percent: 70 }
     health: true
 
