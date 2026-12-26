@@ -10,7 +10,7 @@ mod repository;
 #[cfg(test)]
 mod tests;
 
-pub use connection::{HealthCheckError, connect, health_check, migrate};
+pub use connection::{HealthCheckError, connect, connect_lazy, health_check, migrate};
 pub use error::RepositoryError;
 pub use models::{
     ActorType, AuditContext, BulkScheduleStatusReplacement, CreateSchedule, DueMaterialization,
@@ -20,8 +20,8 @@ pub use models::{
     SchedulePurgeResult, ScheduleReplacement, ScheduleResponse, ScheduleRow, ScheduleStatusChange,
     StoredIdempotentResponse,
 };
-pub use repository::PostgresRepository;
 pub(crate) use repository::{
     OwnerCleanup, append_audit, cleanup_owner_data, insert_internal_event_receipt,
     mark_internal_event_processed, validate_internal_event,
 };
+pub use repository::{PostgresRepository, RenewedLease, WebhookAnswer};

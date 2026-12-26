@@ -24,10 +24,10 @@ Parameters:
   PublicHostName:
     Type: String
     Default: backend.remind.teamofsilicons.com
-  AccountsUrl:
+  AccountsBackendUrl:
     Type: String
-    Default: https://accounts.teamofsilicons.com
-    Description: Silicon Accounts public origin; it must equal the issuer of Remind's access tokens.
+    Default: https://backend.accounts.teamofsilicons.com
+    Description: The Silicon Accounts backend. The issuer and the signing keys are read from it.
   ProofIssuers:
     Type: String
     Default: remind.schedules.read=interface
@@ -692,12 +692,12 @@ Resources:
           Value: 0.0.0.0:8080
         - Name: REMIND_WORKER_OPERATIONAL_BIND_ADDR
           Value: 0.0.0.0:9090
-        - Name: REMIND_PUBLIC_BASE_URL
+        - Name: SILICON_REMIND_BACKEND_URL
           Value:
             Fn::Sub: https://${PublicHostName}
-        - Name: ACCOUNTS_URL
+        - Name: SILICON_ACCOUNTS_BACKEND_URL
           Value:
-            Ref: AccountsUrl
+            Ref: AccountsBackendUrl
         - Name: REMIND_APP_ID
           Value: remind
         - Name: REMIND_PROOF_ISSUERS
@@ -831,12 +831,12 @@ Resources:
           Value: 0.0.0.0:8080
         - Name: REMIND_WORKER_OPERATIONAL_BIND_ADDR
           Value: 0.0.0.0:9090
-        - Name: REMIND_PUBLIC_BASE_URL
+        - Name: SILICON_REMIND_BACKEND_URL
           Value:
             Fn::Sub: https://${PublicHostName}
-        - Name: ACCOUNTS_URL
+        - Name: SILICON_ACCOUNTS_BACKEND_URL
           Value:
-            Ref: AccountsUrl
+            Ref: AccountsBackendUrl
         - Name: REMIND_APP_ID
           Value: remind
         - Name: REMIND_PROOF_ISSUERS

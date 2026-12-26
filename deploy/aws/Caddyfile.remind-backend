@@ -1,0 +1,14 @@
+# Remind's part of /etc/caddy/Caddyfile once its pages are on Vercel. It replaces live/Caddyfile.remind at the switch
+# (docs/migration/backend-address.md). AWS serves the API and the webhook only, and no pages.
+backend.remind.teamofsilicons.com {
+    encode gzip
+    @public path /api/* /health/* /webhook /webhook/
+    handle @public {
+        reverse_proxy 127.0.0.1:8140 {
+            header_up X-Forwarded-For {client_ip}
+        }
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

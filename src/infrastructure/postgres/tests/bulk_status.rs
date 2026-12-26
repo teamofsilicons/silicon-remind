@@ -448,7 +448,7 @@ async fn bulk_pause_serializes_after_scheduler_materialization() -> anyhow::Resu
     let mut scheduler = database.repository.begin().await?;
     let schedule = database
         .repository
-        .lock_due_schedules(&mut scheduler, now, 100)
+        .lock_due_schedules(&mut scheduler, now, 100, &[])
         .await?
         .into_iter()
         .find(|row| row.id == schedule_id)

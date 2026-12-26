@@ -40,7 +40,7 @@ function CommandShell(props: AppShellProps) {
   );
 }
 
-export function WorkspaceShell({ account, accountsUrl, testEnvironments, children }: { account: SessionAccount; accountsUrl: string; /** Off where the deployment has none: the section would only say so. */ testEnvironments: boolean; children: ReactNode }) {
+export function WorkspaceShell({ account, accountsUrl, docsUrl, storeUrl, testEnvironments, children }: { account: SessionAccount; accountsUrl: string; docsUrl: string; storeUrl: string; /** Off where the deployment has none: the section would only say so. */ testEnvironments: boolean; children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { signOut, pending } = useSignOut();
@@ -60,10 +60,10 @@ export function WorkspaceShell({ account, accountsUrl, testEnvironments, childre
 
   useRegisterCommands(() => [
     ...sections.map(({ href, label, icon: Icon, keywords }) => ({ id: `go.${href}`, label, group: "Go to", icon: <Icon size={16} strokeWidth={2} />, keywords, run: () => go(href) })),
-    { id: "go.docs", label: `${appConfig.name} docs`, description: "Opens in a new tab", group: "Go to", icon: <BookOpen size={16} strokeWidth={2} />, keywords: ["docs", "help", "guide"], run: () => void window.open(appConfig.links.docs, "_blank", "noopener") },
+    { id: "go.docs", label: `${appConfig.name} docs`, description: "Opens in a new tab", group: "Go to", icon: <BookOpen size={16} strokeWidth={2} />, keywords: ["docs", "help", "guide"], run: () => void window.open(docsUrl, "_blank", "noopener") },
     { id: "go.account", label: "Your account", description: "Silicon Accounts, in a new tab", group: "Account", icon: <CircleUserRound size={16} strokeWidth={2} />, keywords: ["account", "profile", "photo"], run: () => void window.open(accountsUrl, "_blank", "noopener") },
     { id: "account.signout", label: "Sign out", description: `Sign this browser out of ${appConfig.name}`, group: "Account", icon: <LogOut size={16} strokeWidth={2} />, keywords: ["logout", "log out"], run: leave },
-  ], [go, leave, accountsUrl, testEnvironments]);
+  ], [go, leave, accountsUrl, docsUrl, testEnvironments]);
 
   return (
     <CommandShell
@@ -86,8 +86,8 @@ export function WorkspaceShell({ account, accountsUrl, testEnvironments, childre
       )}
       links={
         <>
-          <ButtonLink href={appConfig.links.docs} variant="soft" size="xs" target="_blank" rel="noopener">Docs</ButtonLink>
-          <ButtonLink href={appConfig.links.store} variant="soft" size="xs" target="_blank" rel="noopener">Silicon Apps</ButtonLink>
+          <ButtonLink href={docsUrl} variant="soft" size="xs" target="_blank" rel="noopener">Docs</ButtonLink>
+          <ButtonLink href={storeUrl} variant="soft" size="xs" target="_blank" rel="noopener">Silicon Apps</ButtonLink>
         </>
       }
       sidebarLabel={`${appConfig.name} sidebar`}

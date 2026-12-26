@@ -156,7 +156,8 @@ class Run:
 
     def cli_env(self, home):
         return {"PATH": "/usr/bin:/bin", "HOME": str(home), "SILICON_HOME": str(home),
-                "REMIND_URL": self.cfg.api_url, "ACCOUNTS_URL": self.cfg.accounts_url}
+                "SILICON_REMIND_BACKEND_URL": self.cfg.api_url,
+                "SILICON_ACCOUNTS_BACKEND_URL": self.cfg.accounts_api_url}
 
     def remind_cli(self, home, *args, stdin=None, timeout=90, label=None):
         """Runs `remind` with only PATH, HOME, SILICON_HOME and the two origins. Returns (exit, json|None, out, err)."""
@@ -182,7 +183,7 @@ class Run:
 
     def accounts_cli_run(self, home, *args, stdin=None):
         env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "ACCOUNTS_HOME": str(home)}
-        result = subprocess.run([self.accounts_cli, "--url", self.cfg.accounts_url, *args], input=stdin,
+        result = subprocess.run([self.accounts_cli, "--url", self.cfg.accounts_api_url, *args], input=stdin,
                                 capture_output=True, text=True, env=env, timeout=60, check=False)
         self.log(f"$ silicon-accounts {' '.join(args)}" + ("   (STK on stdin)" if stdin else ""))
         self.log("  " + (result.stdout.strip() or result.stderr.strip())[:600].replace("\n", "\n  "))

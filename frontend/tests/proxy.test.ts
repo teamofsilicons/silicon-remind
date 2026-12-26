@@ -79,7 +79,7 @@ test("a GET reaches the service with the bearer token, the query as sent, and th
   assert.equal(response.headers.get("etag"), '"a"');
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   assert.equal(mock.calls.length, 1);
-  assert.equal(mock.calls[0]!.url, "http://127.0.0.1:4261/v1/reminders?q=a%20b&status=done");
+  assert.equal(mock.calls[0]!.url, "http://127.0.0.1:4261/api/v2/v1/reminders?q=a%20b&status=done");
   const headers = new Headers(mock.calls[0]!.init.headers);
   assert.equal(headers.get("authorization"), "Bearer eyJ.live.sig");
   assert.equal(headers.get("cookie"), null);
@@ -111,7 +111,7 @@ test("an access token in its last 30 seconds is refreshed first, and the new ses
   restore = mock.restore;
   const response = await GET(new NextRequest("http://127.0.0.1:4260/api/v1/me", { headers: { cookie: cookieFor(session({ ae: Date.now() + 10_000, rt: "sar_due" })) } }));
   assert.equal(response.status, 200);
-  assert.deepEqual(mock.calls.map(call => call.url), ["http://127.0.0.1:9589/v1/oauth/token", "http://127.0.0.1:4261/v1/me"]);
+  assert.deepEqual(mock.calls.map(call => call.url), ["http://127.0.0.1:9589/v1/oauth/token", "http://127.0.0.1:4261/api/v2/v1/me"]);
   assert.equal(new Headers(mock.calls[1]!.init.headers).get("authorization"), "Bearer eyJ.access-2.sig");
   assert.match(response.headers.get("set-cookie") ?? "", /^remind_session=v1\./);
 });

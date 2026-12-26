@@ -38,6 +38,9 @@ test("test keys are sealed, httpOnly and bound to the canonical account UUID", (
     headers: { cookie: header.split(";")[0]! },
   });
   assert.deepEqual(selectedEnvironment(request, uuid), selection);
+  applyTestEnv({ SILICON_REMIND_BACKEND_URL: "http://127.0.0.1:4999" });
+  assert.equal(selectedEnvironment(request, uuid), null, "a test key stays with the Remind that made it");
+  applyTestEnv();
   assert.equal(selectedEnvironment(request, "someoneElse"), null);
   writeEnvironment(response, null);
   assert.match(response.headers.get("set-cookie")!, /Max-Age=0/);

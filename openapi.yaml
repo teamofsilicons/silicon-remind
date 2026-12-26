@@ -13,7 +13,7 @@ info:
     the /api/v2 paths; /api/v1 answers 410 api_version_retired. Test requests add
     `X-Remind-Test-Key` and never fall through to production data.
 servers:
-- url: https://api.remind.teamofsilicons.com/api/v2
+- url: https://backend.remind.teamofsilicons.com/api/v2
 security:
 - bearerAuth: []
 tags:
@@ -83,7 +83,7 @@ paths:
           $ref: '#/components/responses/Error'
   /api/versions:
     servers:
-    - url: https://api.remind.teamofsilicons.com
+    - url: https://backend.remind.teamofsilicons.com
     get:
       tags:
       - Operations
@@ -515,7 +515,9 @@ paths:
       operationId: subscribeWebhook
       summary: Add a webhook subscription for the calling Silicon
       description: At most 20 subscriptions may be active; each due reminder is delivered to all of
-        them. The access token is checked with Silicon Accounts first.
+        them. A reminder that Remind got to more than 10 minutes after its time has `late` set to
+        true in its payload; others do not have that field. The access token is checked with Silicon
+        Accounts first.
       parameters:
       - $ref: '#/components/parameters/TestKey'
       requestBody:
@@ -891,7 +893,7 @@ paths:
           $ref: '#/components/responses/Error'
   /health/live:
     servers:
-    - url: https://api.remind.teamofsilicons.com
+    - url: https://backend.remind.teamofsilicons.com
     get:
       tags:
       - Operations
@@ -909,7 +911,7 @@ paths:
           $ref: '#/components/responses/Error'
   /health/ready:
     servers:
-    - url: https://api.remind.teamofsilicons.com
+    - url: https://backend.remind.teamofsilicons.com
     get:
       tags:
       - Operations
@@ -927,7 +929,7 @@ paths:
           $ref: '#/components/responses/Error'
   /webhook/:
     servers:
-    - url: https://api.remind.teamofsilicons.com
+    - url: https://backend.remind.teamofsilicons.com
     post:
       tags:
       - Operations

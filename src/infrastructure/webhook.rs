@@ -51,6 +51,8 @@ pub struct ReminderEvent {
     pub scheduled_for: DateTime<Utc>,
     /// IANA timezone retained for the receiving Silicon.
     pub timezone: String,
+    /// Remind got to it long after its time, for example after a break of the service.
+    pub late: bool,
 }
 
 /// Local delivery receipt marker. Generic webhooks do not have to return IDs.
@@ -229,13 +231,14 @@ impl WebhookClient {
                 reason: "Webhook transport failed".to_owned(),
             })?;
         let status = response.status();
-        let _response_body = read_bounded(response, self.max_response_bytes).await?;
-
+        // The status is the answer. Waiting for the body could turn an accepted reminder into a
+        // failed one, which would be sent again.
         if status.is_success() {
             return Ok(WebhookReceipt {
                 event_id: event.execution_id,
             });
         }
+        let _response_body = read_bounded(response, self.max_response_bytes).await?;
 
         let reason = bounded_reason(format!("Webhook returned HTTP {}", status.as_u16()));
         if is_retryable_status(status) {
@@ -273,6 +276,7 @@ impl<'a> EventEnvelope<'a> {
                 text: &event.text,
                 scheduled_for: event.scheduled_for,
                 timezone: &event.timezone,
+                late: event.late,
             },
         }
     }
@@ -287,6 +291,8 @@ struct EventPayload<'a> {
     text: &'a str,
     scheduled_for: DateTime<Utc>,
     timezone: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    late: bool,
 }
 
 type HmacSha256 = Hmac<Sha256>;

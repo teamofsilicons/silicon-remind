@@ -192,16 +192,16 @@ fn refuse_explicit_test(ctx: &Ctx, command: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Forgets a test environment here and ends its own sign-in, if it had one.
+/// Forgets a test environment here and ends every sign-in of its own.
 async fn forget(ctx: &Ctx, id: Uuid) -> anyhow::Result<()> {
     let url = ctx.url.clone();
-    let ((ended,), notices) = ctx
+    let (ended, notices) = ctx
         .home()?
-        .update(move |state| Ok((state.forget_test(&url, id),)))?;
+        .update(move |state| Ok(state.forget_test(&url, id)))?;
     for notice in notices {
         ctx.out.warn(&notice);
     }
-    if let Some(stored) = ended {
+    for stored in ended {
         end_quietly(ctx, &stored).await;
     }
     Ok(())

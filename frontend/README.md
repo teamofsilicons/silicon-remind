@@ -57,20 +57,22 @@ checks, not the browser tests.
 ## Settings and addresses
 
 Read by the server when it runs, so one build works anywhere. [lib/server/env.ts](lib/server/env.ts) checks them, and a
-production server stops at once when one is wrong.
+production server stops at once when one is wrong. The default addresses are in [lib/endpoints.ts](lib/endpoints.ts), and
+nowhere else.
 
 | setting | what it does |
 | --- | --- |
-| `PUBLIC_URL` | this site's own address |
-| `APP_API_URL` | Remind's API, with `/api/v2` at the end |
-| `ACCOUNTS_URL`, `ACCOUNTS_API_URL` | the sign-in page, and where the server calls Silicon Accounts |
+| `SILICON_REMIND_URL` | this site's own address. Required |
+| `SILICON_REMIND_BACKEND_URL` | Remind's backend |
+| `SILICON_ACCOUNTS_BACKEND_URL` | where the server calls Silicon Accounts. The only one to set for your own Accounts |
+| `SILICON_ACCOUNTS_URL` | the sign-in page and the name in tokens. Otherwise read from that backend |
+| `SILICON_IRIS_URL` | where default profile photos come from. Uploaded ones come from the Accounts backend |
+| `SILICON_REMIND_DOCS_URL`, `SILICON_APPS_URL`, `SILICON_TING_URL` | pages this site links to |
 | `APP_ID`, `APP_SECRET` | this app at Silicon Accounts. The second is a secret |
 | `SESSION_SECRET` | secret: seals the cookies and the saved sign-ins |
 | `REFRESH_STATE_PATH` | file for saved sign-ins, on a server with its own disk |
 | `REFRESH_STATE_TABLE`, `REFRESH_STATE_REGION`, `REFRESH_STATE_ROLE_ARN` | the same in DynamoDB. Vercel needs this one |
 | `EXTRA_IMG_ORIGINS`, `EXTRA_ORIGINS` | more addresses allowed for images, and for changes |
-
-The links to the docs and the store are in `lib/app.config.ts`.
 
 ## Where data is kept
 
@@ -79,10 +81,15 @@ Only sign-ins, encrypted: in the visitor's cookie, and in the file or table abov
 
 ## Things that surprise people
 
+- The site does not start while an old setting name (`PUBLIC_URL`, `APP_API_URL`, `ACCOUNTS_URL`, `ACCOUNTS_API_URL`) is
+  set.
+- A sign-in belongs to the Silicon Accounts that issued it. After that address changes, people sign in again, and old
+  tokens are never sent to the new address.
 - Changing `SESSION_SECRET` signs everybody out. All copies of the server must use the same one and the same store.
 - Production needs one of the two stores; it never falls back to memory.
 - When Silicon Accounts or the store is down for a moment, people stay signed in and see an error they can retry.
 - A chosen test environment stays in a second sealed cookie. Sharing and managing environments always act on the real
   data, whatever is chosen.
-- `next.config.ts` builds a standalone server, and [Dockerfile](Dockerfile) packs it on port 3000. Merging does not put
-  it live.
+- On Vercel the site needs the DynamoDB store; [vercel.json](vercel.json) holds the build, with the root directory
+  `frontend`. Elsewhere, [Dockerfile](Dockerfile) packs a standalone server on port 3000. `scripts/copy-refresh-state.mjs`
+  moves saved sign-ins from a file to DynamoDB.

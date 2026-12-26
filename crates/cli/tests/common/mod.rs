@@ -36,10 +36,10 @@ impl Home {
             command.env("SystemRoot", system_root);
         }
         if let Some(url) = remind_url {
-            command.env("REMIND_URL", url);
+            command.env("SILICON_REMIND_BACKEND_URL", url);
         }
         if let Some(url) = accounts_url {
-            command.env("ACCOUNTS_URL", url);
+            command.env("SILICON_ACCOUNTS_BACKEND_URL", url);
         }
         command
     }
@@ -71,9 +71,9 @@ impl Home {
         let mut state = if self.state_path().exists() {
             self.state()?
         } else {
-            json!({"version": 2, "url": remind_url})
+            json!({"version": 3, "url": remind_url})
         };
-        let slot = format!("{remind_url}#{}", test.unwrap_or("production"));
+        let slot = sign_in_slot(remind_url, test, accounts_url);
         state["sign_ins"][slot] = json!({
             "accounts_url": accounts_url,
             "app_id": "remind",
@@ -102,6 +102,14 @@ impl Home {
         names.sort();
         names
     }
+}
+
+/// Where `state.json` keeps the sign-in for a Remind backend, environment and Silicon Accounts.
+pub fn sign_in_slot(remind_url: &str, test: Option<&str>, accounts_url: &str) -> String {
+    format!(
+        "{remind_url}#{}#{accounts_url}",
+        test.unwrap_or("production")
+    )
 }
 
 pub fn now() -> i64 {

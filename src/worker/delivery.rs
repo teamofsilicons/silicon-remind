@@ -1,27 +1,83 @@
-//! Concurrent lease-based configured webhook receiver delivery and retry policy.
+//! Concurrent lease-based delivery and retry policy.
+//!
+//! Several workers run side by side, so a reminder must not depend on this one finishing:
+//!
+//! - Right before each single send the database is asked whether the claim is still this
+//!   worker's. The same statement makes the claim last one full lease longer, so any number of
+//!   slow webhooks fits. A worker that lost its claim sends nothing more.
+//! - Each webhook's final answer, and Ting's, is saved the moment it is known. A retry, by
+//!   whichever worker, goes only to webhooks without a saved answer.
+//! - A stopping worker claims nothing, lets running sends finish and gives the rest back.
+//!
+//! One case is left: a worker that dies after a receiver answered and before that is saved.
+//! The receiver then gets the same id once more, and should ignore it.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, time::Duration};
 
+use chrono::TimeDelta;
 use secrecy::ExposeSecret as _;
 use sha2::{Digest as _, Sha256};
-use tokio::task::JoinSet;
+use tokio::{
+    task::JoinSet,
+    time::{Instant, sleep, timeout_at},
+};
 use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    application::ports::Clock,
     config::RetrySettings,
     infrastructure::{
         crypto::{EncryptedSecret, SecretCipherKeyring, stored_destination_associated_data},
         identity::IdentityStore,
-        postgres::{ExecutionRow, HookDestinationRow, PostgresRepository},
+        postgres::{ExecutionRow, HookDestinationRow, PostgresRepository, RepositoryError},
         webhook::{
             ReminderEvent, WebhookClient, WebhookDeliveryError, WebhookDestination,
             destination_url_is_allowed,
         },
     },
     metrics::Metrics,
+    shutdown::Stopping,
 };
+
+/// A reminder is late when its occurrence was saved more than this after its time. Both times are
+/// stored, so the answer is the same at every try. Ting takes the same `key` again only with
+/// exactly the same content.
+const LATE_AFTER: TimeDelta = TimeDelta::minutes(10);
+/// A send ends at least this long before its claim does: time to save the answer.
+const SAVE_MARGIN: Duration = Duration::from_secs(5);
+/// Waits between tries to save an answer while the database is away for a moment.
+const SAVE_RETRIES: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(500),
+    Duration::from_millis(1_500),
+];
+
+/// Why a channel has no final outcome yet.
+#[derive(Debug)]
+enum Unfinished {
+    /// This worker is stopping: the rest is for another one.
+    Stopping,
+    /// The claim is not this worker's any more: nothing more may be sent.
+    ClaimLost,
+    /// It was tried and failed.
+    Failed(WebhookDeliveryError),
+}
+
+impl From<WebhookDeliveryError> for Unfinished {
+    fn from(error: WebhookDeliveryError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// Leave for one single send.
+struct Permit {
+    /// The database's time, which the send is signed with.
+    now: chrono::DateTime<chrono::Utc>,
+    /// This webhook already gave its final answer to somebody else.
+    answered: bool,
+    /// When the send has to be over.
+    until: Instant,
+}
 
 /// Claims and concurrently delivers one bounded execution batch.
 #[derive(Clone, Debug)]
@@ -35,8 +91,8 @@ pub struct DeliveryProcessor {
     lease_duration: Duration,
     max_concurrency: u32,
     retry: RetrySettings,
-    clock: Arc<dyn Clock>,
     metrics: Metrics,
+    stopping: Stopping,
     production: bool,
     testing: bool,
     test_webhook_urls: Vec<String>,
@@ -60,7 +116,6 @@ impl DeliveryProcessor {
         webhook_client: WebhookClient,
         encryption: SecretCipherKeyring,
         config: DeliveryProcessorConfig,
-        clock: Arc<dyn Clock>,
         metrics: Metrics,
     ) -> Self {
         Self {
@@ -73,8 +128,8 @@ impl DeliveryProcessor {
             lease_duration: config.lease_duration,
             max_concurrency: config.max_concurrency,
             retry: config.retry,
-            clock,
             metrics,
+            stopping: Stopping::default(),
             production: config.production,
             testing: false,
             test_webhook_urls: Vec::new(),
@@ -83,6 +138,12 @@ impl DeliveryProcessor {
 
     pub(crate) fn with_ting(mut self, ting: Option<crate::infrastructure::ting::Ting>) -> Self {
         self.ting = ting;
+        self
+    }
+
+    /// Stops claiming and sending once `stopping` says so.
+    pub(crate) fn with_stopping(mut self, stopping: Stopping) -> Self {
+        self.stopping = stopping;
         self
     }
 
@@ -112,11 +173,14 @@ impl DeliveryProcessor {
     /// Returns the first persistence/task error after all claimed executions
     /// have been processed, avoiding abandoned leases within this process.
     pub async fn run_once(&self) -> anyhow::Result<usize> {
+        if self.stopping.is_stopping() {
+            return Ok(0);
+        }
         let executions = self
             .repository
             .claim_deliveries(
                 &self.worker_id,
-                self.clock.now(),
+                None,
                 self.lease_duration,
                 self.max_concurrency,
             )
@@ -155,14 +219,6 @@ impl DeliveryProcessor {
             Ok(resolved) => resolved,
             Err(error) => return self.finish_failure(&execution, error).await,
         };
-        let attempted_at = self.clock.now();
-        if !self
-            .repository
-            .delivery_lease_is_live(execution.id, &self.worker_id, attempted_at)
-            .await?
-        {
-            return Ok(());
-        }
         let event = ReminderEvent {
             execution_id: execution.id,
             schedule_id: execution.schedule_id,
@@ -176,6 +232,7 @@ impl DeliveryProcessor {
             text: execution.text.clone(),
             scheduled_for: execution.scheduled_for,
             timezone: execution.timezone.clone(),
+            late: execution.created_at - execution.scheduled_for > LATE_AFTER,
         };
         let (ting, hooks) = tokio::join!(
             async {
@@ -187,13 +244,79 @@ impl DeliveryProcessor {
             },
             async {
                 if execution.webhook_status == "pending" {
-                    self.deliver_webhooks(key, &event, attempted_at).await
+                    self.deliver_webhooks(key, &event).await
                 } else {
                     Ok(execution.webhook_status.as_str())
                 }
             }
         );
+        let (ting, hooks) = match (failed_or_settled(ting), failed_or_settled(hooks)) {
+            (Ok(ting), Ok(hooks)) => (ting, hooks),
+            (Err(Interruption::ClaimLost), _) | (_, Err(Interruption::ClaimLost)) => {
+                tracing::info!(execution.id = %execution.id, "delivery claim ended; another worker or a change took over");
+                return Ok(());
+            }
+            _ => {
+                self.repository
+                    .release_delivery(execution.id, &self.worker_id, None)
+                    .await?;
+                return Ok(());
+            }
+        };
         self.finish_channels(&execution, ting, hooks).await
+    }
+
+    /// Asks the database right before one single send whether the claim is still ours, and
+    /// makes it last one full lease from now.
+    async fn before_send(
+        &self,
+        execution_id: Uuid,
+        destination_id: Option<Uuid>,
+    ) -> Result<Permit, Unfinished> {
+        if self.stopping.is_stopping() {
+            return Err(Unfinished::Stopping);
+        }
+        // Counted from before the question, so it always ends before the lease in the database.
+        let asked_at = Instant::now();
+        let lease = self
+            .repository
+            .renew_delivery_lease(
+                execution_id,
+                &self.worker_id,
+                None,
+                self.lease_duration,
+                destination_id,
+            )
+            .await
+            .map_err(|_| retryable("The delivery claim could not be checked"))?
+            .ok_or(Unfinished::ClaimLost)?;
+        let margin = SAVE_MARGIN.min(self.lease_duration / 4);
+        Ok(Permit {
+            now: lease.now,
+            answered: lease.answered.is_some(),
+            until: asked_at + self.lease_duration.saturating_sub(margin),
+        })
+    }
+
+    /// Saves what a receiver answered. Losing it would send the reminder again, so a database
+    /// that is away for a moment is waited for.
+    async fn save_answer<F, Saved>(&self, execution_id: Uuid, write: F)
+    where
+        F: Fn() -> Saved,
+        Saved: Future<Output = Result<(), RepositoryError>>,
+    {
+        for wait in SAVE_RETRIES {
+            match write().await {
+                Ok(()) => return,
+                Err(error) => {
+                    tracing::warn!(execution.id = %execution_id, %error, "saving a delivery answer will be tried again");
+                    sleep(wait).await;
+                }
+            }
+        }
+        if let Err(error) = write().await {
+            tracing::error!(execution.id = %execution_id, %error, "a delivery answer could not be saved");
+        }
     }
 
     async fn finish_channels(
@@ -211,7 +334,7 @@ impl DeliveryProcessor {
                 &self.worker_id,
                 ting_status,
                 webhook_status,
-                self.clock.now(),
+                None,
             )
             .await?;
 
@@ -259,17 +382,14 @@ impl DeliveryProcessor {
                 execution.id,
                 &self.worker_id,
                 (webhook_status == "delivered").then_some(execution.id),
-                self.clock.now(),
+                None,
             )
             .await?;
         self.metrics.deliveries_succeeded.inc();
         Ok(())
     }
 
-    async fn deliver_ting(
-        &self,
-        event: &ReminderEvent,
-    ) -> Result<&'static str, WebhookDeliveryError> {
+    async fn deliver_ting(&self, event: &ReminderEvent) -> Result<&'static str, Unfinished> {
         if self.testing {
             return Ok("simulated");
         }
@@ -279,7 +399,19 @@ impl DeliveryProcessor {
         let Some(recipient) = &event.silicon_uuid else {
             return Ok("unsubscribed");
         };
-        let result = ting.send(recipient, event).await?;
+        let permit = self.before_send(event.execution_id, None).await?;
+        let sent = timeout_at(permit.until, ting.send(recipient, event))
+            .await
+            .unwrap_or_else(|_| Err(retryable("Ting did not answer in time")));
+        let result = match sent {
+            Ok(result) => result,
+            Err(error) => {
+                if !error.is_retryable() {
+                    self.save_ting(event.execution_id, "failed").await;
+                }
+                return Err(error.into());
+            }
+        };
         if result == "unsubscribed" {
             let enrolled: bool = sqlx::query_scalar(
                 "SELECT ting_registered_at IS NOT NULL FROM accounts WHERE uuid=$1",
@@ -291,52 +423,97 @@ impl DeliveryProcessor {
             if !enrolled {
                 return Err(retryable(
                     "Ting is waiting for the Silicon to open Remind or enable notifications",
-                ));
+                )
+                .into());
             }
         }
+        self.save_ting(event.execution_id, result).await;
         Ok(result)
     }
 
+    async fn save_ting(&self, execution_id: Uuid, status: &str) {
+        self.save_answer(execution_id, || {
+            self.repository.record_ting_answer(execution_id, status)
+        })
+        .await;
+    }
+
+    /// Sends to every webhook that has not given its final answer yet, one after another.
     async fn deliver_webhooks(
         &self,
         key: Uuid,
         event: &ReminderEvent,
-        at: chrono::DateTime<chrono::Utc>,
-    ) -> Result<&'static str, WebhookDeliveryError> {
+    ) -> Result<&'static str, Unfinished> {
+        let answers: HashMap<Uuid, _> = self
+            .repository
+            .webhook_answers(event.execution_id)
+            .await
+            .map_err(|_| retryable("Webhook answer lookup failed"))?
+            .into_iter()
+            .map(|answer| (answer.destination_id, answer))
+            .collect();
         let rows = self
             .repository
             .destinations_for_owner_account(key)
             .await
             .map_err(|_| retryable("Webhook destination lookup failed"))?;
-        if rows.is_empty() {
+        if rows.is_empty() && answers.is_empty() {
             return Ok("none");
         }
-        let mut failure = None;
-        let mut delivered = false;
-        for row in &rows {
-            let result: Result<(), WebhookDeliveryError> = async {
-                let destination = self.decrypt_destination(row)?;
-                if self.testing
-                    && !self
-                        .test_webhook_urls
-                        .iter()
-                        .any(|url| url == destination.endpoint_url.as_str())
-                {
-                    return Ok(());
+        let mut delivered = answers.values().any(|answer| answer.status == "accepted");
+        let mut rejected = answers
+            .values()
+            .find(|answer| answer.status == "rejected")
+            .map(|answer| answer.reason.clone().unwrap_or_default());
+        let mut again = None;
+        for row in rows.iter().filter(|row| !answers.contains_key(&row.id)) {
+            let result = match self.decrypt_destination(row) {
+                Ok(destination) => {
+                    if self.testing
+                        && !self
+                            .test_webhook_urls
+                            .iter()
+                            .any(|url| url == destination.endpoint_url.as_str())
+                    {
+                        continue;
+                    }
+                    let permit = self.before_send(event.execution_id, Some(row.id)).await?;
+                    if permit.answered {
+                        continue;
+                    }
+                    timeout_at(
+                        permit.until,
+                        self.webhook_client.deliver(&destination, event, permit.now),
+                    )
+                    .await
+                    .unwrap_or_else(|_| Err(retryable("Webhook did not answer in time")))
                 }
-                self.webhook_client.deliver(&destination, event, at).await?;
-                delivered = true;
-                Ok(())
-            }
+                Err(error) => Err(error),
+            };
+            let rejection = match result {
+                Ok(_) => None,
+                Err(error) if error.is_retryable() => {
+                    again.get_or_insert(error);
+                    continue;
+                }
+                Err(error) => Some(error.reason().to_owned()),
+            };
+            self.save_answer(event.execution_id, || {
+                self.repository.record_webhook_answer(
+                    event.execution_id,
+                    row.id,
+                    rejection.as_deref(),
+                )
+            })
             .await;
-            if let Err(error) = result
-                && (failure.is_none() || !error.is_retryable())
-            {
-                failure = Some(error);
-            }
+            delivered |= rejection.is_none();
+            rejected = rejected.or(rejection);
         }
-        if let Some(error) = failure {
-            return Err(error);
+        if let Some(error) = again {
+            return Err(error.into());
+        }
+        if let Some(reason) = rejected {
+            return Err(WebhookDeliveryError::Terminal { reason }.into());
         }
         Ok(if delivered { "delivered" } else { "simulated" })
     }
@@ -422,27 +599,21 @@ impl DeliveryProcessor {
         execution: &ExecutionRow,
         error: WebhookDeliveryError,
     ) -> anyhow::Result<()> {
-        let failed_at = self.clock.now();
         let attempt = u16::try_from(execution.attempt_count).unwrap_or(u16::MAX);
         if error.is_retryable() && attempt < self.retry.max_attempts {
-            let delay = retry_delay(&self.retry, execution.id, attempt);
-            let delay = chrono::Duration::from_std(delay)?;
-            let next_attempt_at = failed_at
-                .checked_add_signed(delay)
-                .ok_or_else(|| anyhow::anyhow!("retry timestamp overflow"))?;
             self.repository
                 .mark_delivery_retrying(
                     execution.id,
                     &self.worker_id,
-                    failed_at,
-                    next_attempt_at,
+                    None,
+                    retry_delay(&self.retry, execution.id, attempt),
                     error.reason(),
                 )
                 .await?;
             self.metrics.deliveries_retried.inc();
         } else {
             self.repository
-                .mark_delivery_failed(execution.id, &self.worker_id, failed_at, error.reason())
+                .mark_delivery_failed(execution.id, &self.worker_id, None, error.reason())
                 .await?;
             self.metrics.deliveries_failed.inc();
         }
@@ -475,6 +646,23 @@ pub fn retry_delay(policy: &RetrySettings, execution_id: Uuid, attempt: u16) -> 
     Duration::from_millis(u64::try_from(total_ms).unwrap_or(u64::MAX))
 }
 
+/// What ends a delivery round without an outcome to save.
+enum Interruption {
+    Stopping,
+    ClaimLost,
+}
+
+fn failed_or_settled(
+    result: Result<&str, Unfinished>,
+) -> Result<Result<&str, WebhookDeliveryError>, Interruption> {
+    match result {
+        Ok(status) => Ok(Ok(status)),
+        Err(Unfinished::Failed(error)) => Ok(Err(error)),
+        Err(Unfinished::Stopping) => Err(Interruption::Stopping),
+        Err(Unfinished::ClaimLost) => Err(Interruption::ClaimLost),
+    }
+}
+
 fn channel_status<'a>(
     result: &Result<&'a str, WebhookDeliveryError>,
     last_attempt: bool,
@@ -500,7 +688,7 @@ fn terminal(reason: &'static str) -> WebhookDeliveryError {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, sync::Arc, time::Duration};
+    use std::{collections::BTreeMap, time::Duration};
 
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use chrono::Utc;
@@ -508,7 +696,6 @@ mod tests {
     use uuid::Uuid;
 
     use crate::{
-        application::ports::SystemClock,
         config::RetrySettings,
         infrastructure::{
             crypto::{
@@ -563,7 +750,6 @@ mod tests {
                 max_concurrency: 1,
                 retry: policy(),
             },
-            Arc::new(SystemClock),
             Metrics::new(),
         )
         .with_repository(PostgresRepository::new(environment_pool.clone()));
@@ -611,7 +797,6 @@ mod tests {
                 max_concurrency: 1,
                 retry: policy(),
             },
-            Arc::new(SystemClock),
             Metrics::new(),
         );
         let id = Uuid::from_u128(5);

@@ -1,9 +1,14 @@
 /**
- * This site's public addresses for metadata and the public files (robots.txt, the sitemap, llms.txt, the social image).
- * They never throw: a server without its environment still answers its public files (the boot check and proxy.ts
- * report the missing settings), with this machine's address in place of PUBLIC_URL.
+ * This site's public addresses for metadata and the public files (robots.txt, the sitemap, llms.txt, the social image),
+ * and the other Team of Silicons pages it links to. They never throw: a server without its environment still answers its
+ * public files (the boot check and proxy.ts report the missing settings), with this machine's address in place of the
+ * site's own.
  */
-import { serverEnv } from "./env";
+import { ACCOUNTS } from "../endpoints";
+import { accountsPages } from "./accounts";
+import { DEFAULT_LINKS, serverEnv, type SiteLinks } from "./env";
+
+export type { SiteLinks };
 
 export function publicOrigin(): string {
   try {
@@ -13,11 +18,21 @@ export function publicOrigin(): string {
   }
 }
 
-/** Silicon Accounts' public origin (where a Carbon manages their account). */
-export function accountsOrigin(): string {
+/** The docs, the store page and Ting, as this deployment names them. */
+export function siteLinks(): SiteLinks {
   try {
-    return serverEnv().accountsUrl;
+    return serverEnv().links;
   } catch {
-    return "https://accounts.teamofsilicons.com";
+    return DEFAULT_LINKS;
+  }
+}
+
+/** Silicon Accounts' public origin (where a Carbon manages their account). */
+export async function accountsOrigin(): Promise<string> {
+  try {
+    const env = serverEnv();
+    return await accountsPages(env).then(pages => pages.origin, () => env.accountsApiUrl);
+  } catch {
+    return ACCOUNTS;
   }
 }

@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use silicon_remind::{
+    commands,
     config::{MigrationSettings, RuntimeEnvironment, lookup_settings_from_env},
-    infrastructure::{accounts::AccountsGateway, identity_links, postgres},
-    logging,
+    infrastructure::{accounts::AccountsGateway, identity_links, limits::SharedLimits, postgres},
 };
 
 /// Applies Remind's database migrations, or links rows from before Silicon
@@ -43,23 +43,10 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let _ = dotenvy::dotenv();
     let cli = Cli::parse();
-    let settings = MigrationSettings::from_env()?;
-    // Logs go to standard error: standard output carries link-identities' JSON report.
-    logging::init_command(settings.environment, &settings.log_filter)?;
+    let settings = commands::start_migration()?;
     match cli.command.unwrap_or(Command::Migrate) {
-        Command::Migrate => {
-            let pool = postgres::connect(&settings.database).await?;
-            postgres::migrate(&pool).await?;
-            pool.close().await;
-            if let Some(database) = &settings.testing_database {
-                let pool = postgres::connect(database).await?;
-                silicon_remind::infrastructure::testing::TestEnvironments::migrate(&pool).await?;
-                pool.close().await;
-            }
-            Ok(())
-        }
+        Command::Migrate => commands::migrate(&settings).await,
         Command::LinkIdentities {
             file,
             dry_run,
@@ -90,8 +77,9 @@ async fn link(
                 .map_or_else(|| "mapping".into(), |name| name.to_string_lossy())
         )
     });
+    let pool = postgres::connect(&settings.database).await?;
     let gateway = lookup_settings_from_env(settings.environment)?
-        .map(|accounts| AccountsGateway::new(&accounts))
+        .map(|accounts| AccountsGateway::new(&accounts, SharedLimits::new(pool.clone())))
         .transpose()?;
     if gateway.is_none() {
         anyhow::ensure!(
@@ -102,7 +90,6 @@ async fn link(
             "REMIND_APP_SECRET is not set: linking offline, without checking accounts with Silicon Accounts"
         );
     }
-    let pool = postgres::connect(&settings.database).await?;
     let testing = match &settings.testing_database {
         Some(database) => Some(postgres::connect(database).await?),
         None => None,

@@ -21,8 +21,8 @@ use silicon_accounts_client::{AccountsClient, DevicePoll, TokenResponse};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
 
-/// Production Silicon Accounts.
-pub const DEFAULT_ACCOUNTS_URL: &str = "https://accounts.teamofsilicons.com";
+/// The production Silicon Accounts backend ([`crate::endpoints::ACCOUNTS_BACKEND`]).
+pub const DEFAULT_ACCOUNTS_URL: &str = crate::endpoints::ACCOUNTS_BACKEND;
 /// Remind's app id at Silicon Accounts; also its public `client_id`.
 pub const APP_ID: &str = "remind";
 /// How a Silicon gets a short-lived token for Remind.
@@ -199,7 +199,7 @@ pub struct SignIn {
 }
 
 impl SignIn {
-    /// Signs in to `app_id` (normally [`APP_ID`]) at the Silicon Accounts deployment at
+    /// Signs in to `app_id` (normally [`APP_ID`]) at the Silicon Accounts whose backend is
     /// `accounts_url`: https, or plain http only for this machine. No network call.
     pub fn new(accounts_url: &str, app_id: &str) -> Result<Self> {
         let app_id = app_id.trim();
@@ -210,7 +210,7 @@ impl SignIn {
         }
         let base = parse_origin(accounts_url).map_err(|_| {
             Error::Invalid(format!(
-                "the Silicon Accounts URL `{accounts_url}` must be an https origin (plain http only for localhost, 127.0.0.1 or ::1), such as {DEFAULT_ACCOUNTS_URL}"
+                "the Silicon Accounts backend `{accounts_url}` must be an https origin (plain http only for localhost, 127.0.0.1 or ::1), such as {DEFAULT_ACCOUNTS_URL}"
             ))
         })?;
         let client = AccountsClient::builder()
@@ -244,7 +244,7 @@ impl SignIn {
         self
     }
 
-    /// The Silicon Accounts origin, without a trailing slash.
+    /// The Silicon Accounts backend this calls, without a trailing slash.
     pub fn accounts_url(&self) -> &str {
         self.base.as_str().trim_end_matches('/')
     }
@@ -436,7 +436,7 @@ impl SignIn {
                 "Silicon Accounts at {} answered with a body this client does not understand.",
                 self.accounts_url()
             ),
-            hint: Some("Check ACCOUNTS_URL points at Silicon Accounts.".into()),
+            hint: Some("Check the Silicon Accounts backend address.".into()),
             request_id: None,
         }
     }
@@ -542,7 +542,7 @@ impl SignIn {
                 self.accounts_url()
             ),
             hint: Some(
-                "Check the network and ACCOUNTS_URL, then retry. A short-lived token that never reached Silicon Accounts is still unused."
+                "Check the network and the Silicon Accounts backend address, then retry. A short-lived token that never reached Silicon Accounts is still unused."
                     .into(),
             ),
             request_id: None,

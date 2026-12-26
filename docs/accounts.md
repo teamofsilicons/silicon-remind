@@ -68,7 +68,7 @@ used up:
 | `slt_already_used` | it was exchanged before | mint a fresh one and use it right away |
 | `slt_expired` | more than two minutes passed | mint a fresh one and use it at once |
 | `slt_wrong_app` | it was minted for another app (named in the message) | mint one with `--app remind` |
-| `slt_unknown` | mistyped, cut short, or from another Silicon Accounts | pass it whole; check `ACCOUNTS_URL` |
+| `slt_unknown` | mistyped, cut short, or from another Silicon Accounts | pass it whole; check `accounts_backend_url` in `remind config show --json` |
 | `not_a_short_lived_token` | it does not start with `slt_`; nothing was sent | mint one with `silicon-accounts login --app remind -q` |
 | `sign_in_refused` | anything else, for example the Silicon's STK was rotated after the token was minted | read the message; sign in to Silicon Accounts again |
 
@@ -97,7 +97,8 @@ remind login status --json
 ```json
 {"authenticated":true,"uuid":"8HV","id":"si:scout","kind":"silicon","display_name":"Scout",
  "expires_at":"2026-10-10T08:30:00Z","refresh_expires_at":"2029-03-28T08:00:00Z","verified":true,
- "url":"https://api.remind.teamofsilicons.com","accounts_url":"https://accounts.teamofsilicons.com",
+ "remind_backend_url":"https://backend.remind.teamofsilicons.com",
+ "accounts_backend_url":"https://backend.accounts.teamofsilicons.com",
  "app_id":"remind","method":"slt","custodian":{"uuid":"zQo","id":"c:saket"},
  "can_manage_reminders":true,"visible_silicons":3}
 ```

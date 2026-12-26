@@ -27,6 +27,8 @@ pub struct Metrics {
     pub http_requests: Family<HttpLabels, Counter>,
     /// Durable occurrences created by the scheduler.
     pub executions_materialized: Counter,
+    /// Tries to work out a due reminder that failed. The reminder is left out for a while.
+    pub reminders_left_out: Counter,
     /// webhook events durably accepted.
     pub deliveries_succeeded: Counter,
     /// webhook attempts scheduled for retry.
@@ -44,6 +46,7 @@ impl Metrics {
         let mut registry = Registry::default();
         let http_requests = Family::<HttpLabels, Counter>::default();
         let executions_materialized = Counter::default();
+        let reminders_left_out = Counter::default();
         let deliveries_succeeded = Counter::default();
         let deliveries_retried = Counter::default();
         let deliveries_failed = Counter::default();
@@ -58,6 +61,11 @@ impl Metrics {
             "remind_executions_materialized",
             "Total durable schedule occurrences materialized.",
             executions_materialized.clone(),
+        );
+        registry.register(
+            "remind_reminders_left_out",
+            "Total failed tries to work out a due reminder, which is then left out for a while.",
+            reminders_left_out.clone(),
         );
         registry.register(
             "remind_deliveries_succeeded",
@@ -84,6 +92,7 @@ impl Metrics {
             registry: Arc::new(registry),
             http_requests,
             executions_materialized,
+            reminders_left_out,
             deliveries_succeeded,
             deliveries_retried,
             deliveries_failed,

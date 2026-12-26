@@ -45,14 +45,6 @@ export interface AppConfig {
   home: string;
   /** The primary navigation: the sidebar on wide screens, the menu sheet on phones, the ⌘K palette everywhere. */
   nav: NavItem[];
-  links: {
-    /** The app's documentation. */
-    docs: string;
-    /** The app's page in the Silicon Apps store. */
-    store: string;
-    /** Where to report problems or read the source (optional). */
-    source?: string;
-  };
   signIn: {
     /** Extra details asked for at sign-in (profile is always granted): "email", "phone", "dob", "timezone". */
     scopes: string[];

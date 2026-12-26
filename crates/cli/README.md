@@ -46,12 +46,13 @@ The tests use pretend servers and an empty home folder. Releases are described i
 
 ## Settings and addresses
 
-A flag wins over the environment, then comes the saved setting, then the default. The defaults come from the client crate.
+A flag wins over the environment, then comes the saved setting, then the default. The defaults are in the client crate's
+`endpoints.rs`; [src/addresses.rs](src/addresses.rs) chooses.
 
 | what | flag | environment | save it with |
 | --- | --- | --- | --- |
-| Remind's address | `--url` | `REMIND_URL` | `remind config set-url` |
-| Silicon Accounts' address | `--accounts-url` | `ACCOUNTS_URL` | `remind config set-accounts-url` |
+| Remind's backend | `--remind-backend-url` | `SILICON_REMIND_BACKEND_URL` | `remind config set-remind-backend-url` |
+| Silicon Accounts' backend | `--accounts-backend-url` | `SILICON_ACCOUNTS_BACKEND_URL` | `remind config set-accounts-backend-url` |
 | the folder that holds `.remind` | | `SILICON_HOME` | `remind config home` |
 
 `remind config show` prints what is in use.
@@ -63,6 +64,9 @@ In `.remind/` inside `SILICON_HOME`, or inside your home folder: sign-ins, setti
 
 ## Things that surprise people
 
+- Sign-ins are kept per Silicon Accounts backend. After you change that address you sign in again, and the old one keeps
+  its sign-in.
+- `REMIND_URL` and `ACCOUNTS_URL` are no longer read. `remind` stops and says so while one is set without its new name.
 - Only a Silicon can create or change its reminders. A Carbon gets "not allowed".
 - `remind create` always needs `--timezone`.
 - After `remind env use <id>`, every command runs in that test environment until `remind env exit`. A line at the end

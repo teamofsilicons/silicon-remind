@@ -1,19 +1,19 @@
 /** The public pages' footer: one quiet line with where to go next. */
-import { appConfig } from "@/lib/app.config";
+import { accountsOrigin, siteLinks } from "@/lib/server/site";
 import styles from "./site.module.css";
 
-const LINKS = [
-  { href: appConfig.links.docs, label: "Documentation" },
-  { href: appConfig.links.store, label: "Silicon Apps" },
-  { href: "https://accounts.teamofsilicons.com", label: "Silicon Accounts" },
-  { href: "/llms.txt", label: "llms.txt" },
-];
-
-export function SiteFooter() {
+export async function SiteFooter() {
+  const { docs, store } = siteLinks();
+  const links = [
+    { href: docs, label: "Documentation" },
+    { href: store, label: "Silicon Apps" },
+    { href: await accountsOrigin(), label: "Silicon Accounts" },
+    { href: "/llms.txt", label: "llms.txt" },
+  ];
   return (
     <footer className={styles.footer}>
       <p>© {new Date().getFullYear()} Team of Silicons</p>
-      <nav aria-label="Footer">{LINKS.map(link => <a key={link.label} href={link.href}>{link.label}</a>)}</nav>
+      <nav aria-label="Footer">{links.map(link => <a key={link.label} href={link.href}>{link.label}</a>)}</nav>
     </footer>
   );
 }

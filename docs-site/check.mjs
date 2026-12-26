@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DOCS } from "./endpoints.mjs";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "dist");
 async function walk(dir) {
   const files = [];
@@ -15,14 +16,14 @@ const pages = (await walk(root)).filter((f) => f.endsWith(".html") && !f.endsWit
 let checks = 0;
 for (const page of pages) {
   const html = await readFile(page, "utf8");
-  if (!html.includes("https://docs.remind.teamofsilicons.com"))
+  if (!html.includes(DOCS))
     throw new Error("Missing canonical host: " + page);
   for (const match of html.matchAll(/(?:href|src)="([^\"]+)"/g)) {
     const href = match[1].replaceAll("&amp;", "&");
     if (!href.startsWith("/") && !href.startsWith("#")) continue;
     const url = new URL(
       href,
-      "https://docs.remind.teamofsilicons.com/" +
+      DOCS + "/" +
         path.relative(root, page).replace(/index.html$/, ""),
     );
     let target = path.join(root, decodeURIComponent(url.pathname));

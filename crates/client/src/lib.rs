@@ -42,6 +42,7 @@ use uuid::Uuid;
 pub mod accounts;
 mod api;
 mod client;
+pub mod endpoints;
 mod environments;
 mod error;
 pub mod models;

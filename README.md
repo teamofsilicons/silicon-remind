@@ -63,8 +63,8 @@ with the [API guide](docs/api/README.md). The [standalone interface guide](docs/
 
 ## Prerequisites
 
-- Rust 1.98.0; `rust-toolchain.toml` installs `rustfmt` and Clippy.
-- PostgreSQL 16 or newer.
+- Rust 1.101.0; `rust-toolchain.toml` installs `rustfmt` and Clippy.
+- PostgreSQL 17 or newer; the tests run on 18.
 - Docker with Compose v2 for the container workflow (optional).
 - Python 3 plus `openapi-spec-validator==0.7.2` only for local OpenAPI validation.
 
@@ -78,8 +78,7 @@ cp .env.example .env
 
 Replace every `REPLACE_*` value. `REMIND_APP_SECRET` is Remind's app secret at Silicon Accounts, and
 `REMIND_ACCOUNTS_WEBHOOK_SECRET` the `whsec_…` secret shown once when its app webhook is set; for a local Silicon
-Accounts stack, set `ACCOUNTS_URL` (and `ACCOUNTS_API_URL` when the API listens elsewhere) to it. Generate the
-encryption key yourself, for example:
+Accounts stack, set `SILICON_ACCOUNTS_BACKEND_URL` to its backend. Generate the encryption key yourself, for example:
 
 ```sh
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
@@ -102,6 +101,9 @@ Then start the API and worker profiles:
 ```sh
 docker compose --profile api --profile worker up --build
 ```
+
+PostgreSQL is version 18, in a new Compose volume `remind-postgres-18`. A local volume from before (`remind-postgres`,
+version 16) cannot be reused: Compose leaves it alone, and `docker volume ls` finds it.
 
 A new Compose volume initialises both `remind` and `remind_testing`. For an existing volume, create the latter first:
 `docker compose exec postgres createdb -U remind remind_testing`.
@@ -198,9 +200,14 @@ Important invariants:
 
 - Remind's app secret, its webhook secrets and every encryption key are secrets; in production they are in settings
   files on the server, never in this repository. The app secret never reaches the CLI or a browser.
-- `ACCOUNTS_URL` is the Silicon Accounts public origin and must equal the issuer of access tokens. Remind verifies
-  access tokens against Silicon Accounts' published keys and asks Silicon Accounts on every request whether the token
-  is still active.
+- Every Team of Silicons address lives in one file per codebase: [src/endpoints.rs](src/endpoints.rs) (server),
+  [crates/client/src/endpoints.rs](crates/client/src/endpoints.rs) (client and CLI),
+  [frontend/lib/endpoints.ts](frontend/lib/endpoints.ts) (website) and
+  [docs-site/endpoints.mjs](docs-site/endpoints.mjs) (docs). Calls go to `backend.<app>`, links to `<app>`, and
+  settings replace every default without a new build (the static docs read theirs when built).
+- The issuer of access tokens (`iss`) is a name, not an address: `https://accounts.teamofsilicons.com` for the hosted
+  Silicon Accounts, never derived from its backend's address. Remind verifies access tokens against Silicon Accounts'
+  published keys and asks Silicon Accounts on every request whether the token is still active.
 - Silicon Accounts delivers account changes to `POST /webhook/`. Remind checks the `X-Accounts-Signature` over the
   exact raw body with each configured secret, refuses deliveries more than five minutes old, and applies each
   `event_id` once.
@@ -222,9 +229,9 @@ identity service still present in an environment are ignored, with one warning e
 
 ## Container deployment
 
-The multi-stage [Dockerfile](Dockerfile) builds one non-root image with all three binaries; its default entrypoint is
-`remind-api`. Use `/usr/local/bin/remind-worker` or `/usr/local/bin/remind-migrate` as the entrypoint for the other
-roles.
+The [Dockerfile](Dockerfile) builds two images. `docker build .` makes the small one for pods, with the API and the worker;
+[deploy/pods](deploy/pods/README.md) describes it and tests several copies of it. `docker build --target runtime .` makes
+the one that Compose and today's server use, with all programs in `/usr/local/bin`; its default entrypoint is `remind-api`.
 
 The Compose stack is for local development. A deployment keeps its secrets outside the image, runs the migrator as a
 one-shot release step, exposes only the API publicly, keeps worker port `9090` reachable only from

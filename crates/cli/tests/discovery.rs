@@ -6,12 +6,12 @@ use anyhow::Result;
 use common::{Home, json_error, ok_json};
 use serde_json::{Value, json};
 
-fn golden_accounts(api_url: &str, accounts_url: &str) -> Value {
+fn golden_accounts(remind: &str, accounts: &str) -> Value {
     json!({
         "app_id": "remind",
         "client_id": "remind",
-        "accounts_url": accounts_url,
-        "api_url": api_url,
+        "remind_backend_url": remind,
+        "accounts_backend_url": accounts,
         "version": env!("CARGO_PKG_VERSION"),
         "api_version": 2,
         "sign_in": {
@@ -50,8 +50,8 @@ fn the_three_discovery_commands_work_in_an_empty_home_and_write_nothing() -> Res
     assert_eq!(
         ok_json(run(&["accounts", "--json"])?)?,
         golden_accounts(
-            "https://api.remind.teamofsilicons.com",
-            "https://accounts.teamofsilicons.com"
+            "https://backend.remind.teamofsilicons.com",
+            "https://backend.accounts.teamofsilicons.com"
         )
     );
     let status = run(&["login", "status", "--json"])?;
@@ -87,14 +87,19 @@ fn accounts_follows_flags_environment_and_saved_settings() -> Result<()> {
     );
     ok_json(
         home.remind(None, None)
-            .args(["config", "set-url", "http://localhost:4181/", "--json"])
+            .args([
+                "config",
+                "set-remind-backend-url",
+                "http://localhost:4181/",
+                "--json",
+            ])
             .output()?,
     )?;
     ok_json(
         home.remind(None, None)
             .args([
                 "config",
-                "set-accounts-url",
+                "set-accounts-backend-url",
                 "http://127.0.0.1:9590",
                 "--json",
             ])
@@ -105,14 +110,19 @@ fn accounts_follows_flags_environment_and_saved_settings() -> Result<()> {
             .args(["accounts", "--json"])
             .output()?,
     )?;
-    assert_eq!(saved["api_url"], "http://localhost:4181");
-    assert_eq!(saved["accounts_url"], "http://127.0.0.1:9590");
+    assert_eq!(saved["remind_backend_url"], "http://localhost:4181");
+    assert_eq!(saved["accounts_backend_url"], "http://127.0.0.1:9590");
     let flag = ok_json(
         home.remind(None, None)
-            .args(["--url", "https://remind.example", "accounts", "--json"])
+            .args([
+                "--remind-backend-url",
+                "https://remind.example",
+                "accounts",
+                "--json",
+            ])
             .output()?,
     )?;
-    assert_eq!(flag["api_url"], "https://remind.example");
+    assert_eq!(flag["remind_backend_url"], "https://remind.example");
     let custom = ok_json(
         home.remind(None, None)
             .env("REMIND_APP_ID", "remind-dev")
@@ -241,7 +251,7 @@ fn a_state_file_from_the_previous_release_asks_to_sign_in_again() -> Result<()> 
         .remind(None, None)
         .args([
             "config",
-            "set-url",
+            "set-remind-backend-url",
             "https://backend.remind.teamofsilicons.com",
             "--json",
         ])
@@ -256,12 +266,73 @@ fn a_state_file_from_the_previous_release_asks_to_sign_in_again() -> Result<()> 
         home.files()
     );
     let state = home.state()?;
-    assert_eq!(state["version"], 2);
+    assert_eq!(state["version"], 3);
+    assert!(
+        state.get("url").is_none(),
+        "the production backend is the default, so it is not saved"
+    );
     assert!(state.get("sessions").is_none());
     assert!(
         state.get("telemetry").is_none(),
         "the old setting is dropped"
     );
+    Ok(())
+}
+
+#[test]
+fn the_names_used_before_are_gone_and_never_ignored_in_silence() -> Result<()> {
+    let home = Home::new()?;
+    for (former, name) in [
+        ("REMIND_URL", "SILICON_REMIND_BACKEND_URL"),
+        ("ACCOUNTS_URL", "SILICON_ACCOUNTS_BACKEND_URL"),
+    ] {
+        let refused = home
+            .remind(None, None)
+            .env(former, "https://own.example")
+            .args(["accounts", "--json"])
+            .output()?;
+        assert_eq!(refused.status.code(), Some(2), "{former}");
+        let error = json_error(&refused)?;
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains(former)
+        );
+        assert!(error["error"]["hint"].as_str().unwrap_or("").contains(name));
+        // Harmless beside the name in use: another program may still need it.
+        ok_json(
+            home.remind(None, None)
+                .env(former, "https://own.example")
+                .env(name, "https://named.example")
+                .args(["accounts", "--json"])
+                .output()?,
+        )?;
+    }
+    for arguments in [
+        &["--url", "https://own.example", "accounts"][..],
+        &["--accounts-url", "https://own.example", "accounts"],
+        &["config", "set-url", "https://own.example"],
+        &["config", "set-accounts-url", "https://own.example"],
+    ] {
+        let refused = home.remind(None, None).args(arguments).output()?;
+        assert_eq!(refused.status.code(), Some(2), "{arguments:?}");
+    }
+    assert!(home.files().is_empty(), "nothing was saved");
+    Ok(())
+}
+
+#[test]
+fn plain_http_is_only_for_this_machine() -> Result<()> {
+    let home = Home::new()?;
+    for command in ["set-remind-backend-url", "set-accounts-backend-url"] {
+        let refused = home
+            .remind(None, None)
+            .args(["config", command, "http://backend.example", "--json"])
+            .output()?;
+        assert!(!refused.status.success(), "{command}");
+        assert!(!home.state_path().exists());
+    }
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-//! Explicit wire-version selection and durable, environment-scoped lifecycle state.
+//! Explicit wire-version selection and its durable lifecycle state, which holds for test environments too.
 use crate::{
     api::{ApiState, ScopedState},
     error::AppError,
@@ -29,7 +29,7 @@ pub async fn versions(ScopedState(state): ScopedState) -> Result<Response, AppEr
     .fetch_all(state.repository.pool())
     .await?;
     let items: Vec<_> = rows.into_iter().map(|(version,status,sunset_at)| serde_json::json!({"version":version,"status":status,"sunset_at":sunset_at,"implemented":version==CURRENT})).collect();
-    Ok(Json(serde_json::json!({"service":"silicon-remind","current":CURRENT,"supported":[CURRENT],"protocol":"https+json","selection_header":"X-Remind-API-Version","features":{"ting":state.ting.is_some(),"test_environments":state.tests.is_some(),"reports":state.reports_enabled},"versions":items,"sunset_idle_days":7,"policy":"https://docs.remind.teamofsilicons.com/version-policy/"})).into_response())
+    Ok(Json(serde_json::json!({"service":"silicon-remind","current":CURRENT,"supported":[CURRENT],"protocol":"https+json","selection_header":"X-Remind-API-Version","features":{"ting":state.ting.is_some(),"test_environments":state.tests.is_some(),"reports":state.reports_enabled},"versions":items,"sunset_idle_days":7,"policy":&*state.version_policy})).into_response())
 }
 
 /// Applies the idle sunset only to deprecated, non-current versions.
@@ -57,7 +57,7 @@ pub async fn negotiate(State(state): State<ApiState>, request: Request, next: Ne
         .iter()
         .collect();
     if path_version == Some(RETIRED) {
-        return (StatusCode::GONE,Json(serde_json::json!({"error":{"code":"api_version_retired","message":"Remind API v1 was retired when Remind moved to Silicon Accounts sign-in. Use /api/v2 with X-Remind-API-Version: 2 and a Silicon Accounts access token; see https://docs.remind.teamofsilicons.com/version-policy/","request_id":crate::request_context::current_request_id()}}))).into_response();
+        return (StatusCode::GONE,Json(serde_json::json!({"error":{"code":"api_version_retired","message":format!("Remind API v1 was retired when Remind moved to Silicon Accounts sign-in. Use /api/v2 with X-Remind-API-Version: 2 and a Silicon Accounts access token; see {}", state.version_policy),"request_id":crate::request_context::current_request_id()}}))).into_response();
     }
     if path_version != Some(CURRENT)
         || headers.len() > 1
@@ -76,17 +76,15 @@ pub async fn negotiate(State(state): State<ApiState>, request: Request, next: Ne
         Ok(None) => return (StatusCode::GONE,Json(serde_json::json!({"error":{"code":"api_version_sunset","message":"This API version has been retired","request_id":crate::request_context::current_request_id()}}))).into_response(),
         Err(error) => return AppError::from(error).into_response(),
     };
+    let policy = HeaderValue::from_str(&format!("<{}>; rel=\"deprecation\"", state.version_policy));
     let mut response = next.run(request).await;
     response.headers_mut().insert(
         "x-remind-api-version",
         HeaderValue::from_static(CURRENT_HEADER),
     );
-    response.headers_mut().insert(
-        "link",
-        HeaderValue::from_static(
-            "<https://docs.remind.teamofsilicons.com/version-policy/>; rel=\"deprecation\"",
-        ),
-    );
+    if let Ok(policy) = policy {
+        response.headers_mut().insert("link", policy);
+    }
     if let Some(at) = deprecated
         && let Ok(value) = HeaderValue::from_str(&format!("@{}", at.timestamp()))
     {

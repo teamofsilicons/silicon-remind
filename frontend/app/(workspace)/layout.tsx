@@ -8,14 +8,15 @@ import { Providers } from "@/components/foundation/providers";
 import { WorkspaceShell } from "@/components/foundation/shell/workspace-shell";
 import { knownZone, PageHold, testEnvironmentsOffered, workspace } from "@/lib/server/prefetch";
 import { requireSession } from "@/lib/server/rsc";
-import { accountsOrigin } from "@/lib/server/site";
+import { accountsOrigin, siteLinks } from "@/lib/server/site";
 
 export default async function WorkspaceLayout({ children }: { children: ReactNode }) {
   const session = await requireSession();
-  const [{ environment, identity }, testEnvironments, zone] = await Promise.all([workspace(), testEnvironmentsOffered(), knownZone()]);
+  const [{ environment, identity }, testEnvironments, zone, accountsUrl] = await Promise.all([workspace(), testEnvironmentsOffered(), knownZone(), accountsOrigin()]);
+  const links = siteLinks();
   return (
     <Providers session={{ signedIn: true, account: session.account, expiresAt: session.expiresAt }} environment={environment} identity={identity} zone={zone}>
-      <WorkspaceShell account={session.account} accountsUrl={accountsOrigin()} testEnvironments={testEnvironments}>{children}</WorkspaceShell>
+      <WorkspaceShell account={session.account} accountsUrl={accountsUrl} docsUrl={links.docs} storeUrl={links.store} testEnvironments={testEnvironments}>{children}</WorkspaceShell>
       <PageHold />
     </Providers>
   );

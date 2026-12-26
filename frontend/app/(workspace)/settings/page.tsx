@@ -8,5 +8,6 @@ import { accountsOrigin } from "@/lib/server/site";
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function Page() {
-  return <HydrationBoundary state={await prefetch(reads.health())}><Settings accountsUrl={accountsOrigin()} /></HydrationBoundary>;
+  const [state, accountsUrl] = await Promise.all([prefetch(reads.health()), accountsOrigin()]);
+  return <HydrationBoundary state={state}><Settings accountsUrl={accountsUrl} /></HydrationBoundary>;
 }

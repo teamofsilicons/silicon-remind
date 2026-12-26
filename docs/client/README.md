@@ -144,7 +144,8 @@ your decision.
 
 | method | what it does |
 | --- | --- |
-| `SignIn::new(accounts_url, app_id)` | sign in to `app_id` (normally `"remind"`) at that Silicon Accounts |
+| `SignIn::new(accounts_url, app_id)` | sign in to `app_id` (normally `"remind"`) at that Silicon Accounts backend |
+| `endpoints::{REMIND_BACKEND, ACCOUNTS_BACKEND, …}` | the hosted addresses; `DEFAULT_URL` and `DEFAULT_ACCOUNTS_URL` are these |
 | `start_device(label)`, `poll_device(&device)`, `wait_for_device(&device, progress)` | Carbon device sign-in |
 | `exchange_slt(&slt)` | Silicon sign-in with a short-lived token |
 | `refresh(&refresh_token)` | rotate the pair |

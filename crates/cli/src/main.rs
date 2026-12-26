@@ -1,6 +1,7 @@
 //! `remind`: the Silicon Remind command line, built only on the public
 //! `silicon-remind-client` crate. It signs in with Silicon Accounts and keeps its state under
 //! `{home}/.remind/`.
+mod addresses;
 mod args;
 mod commands;
 mod daemon;
@@ -30,13 +31,19 @@ async fn main() -> std::process::ExitCode {
     };
     let ctx = Ctx::new(CtxInputs {
         json: cli.json,
-        url: cli.url.as_deref(),
-        accounts_url: cli.accounts_url.as_deref(),
+        url: cli.remind_backend_url.as_deref(),
+        accounts_url: cli.accounts_backend_url.as_deref(),
         test: cli.test,
         production: cli.production,
         idempotency_key: cli.idempotency_key.clone(),
     });
-    let result = dispatch(&ctx, &cli.command).await;
+    let result = match addresses::refuse_former_variables(
+        cli.remind_backend_url.as_deref(),
+        cli.accounts_backend_url.as_deref(),
+    ) {
+        Ok(()) => dispatch(&ctx, &cli.command).await,
+        Err(error) => Err(error),
+    };
     let code = match result {
         Ok(code) => code,
         Err(error) => {
@@ -83,7 +90,7 @@ async fn dispatch(ctx: &Ctx, command: &Command) -> anyhow::Result<u8> {
 /// usage errors, from the raw arguments).
 fn footer(cli: Option<&Cli>) {
     let (url, test, production) = match cli {
-        Some(cli) => (cli.url.clone(), cli.test, cli.production),
+        Some(cli) => (cli.remind_backend_url.clone(), cli.test, cli.production),
         None => raw_selection(),
     };
     let Ok(home) = Home::resolve() else {
@@ -93,10 +100,7 @@ fn footer(cli: Option<&Cli>) {
         return;
     };
     let snapshot = home.read();
-    let url = url
-        .unwrap_or_else(|| snapshot.state.url.clone())
-        .trim_end_matches('/')
-        .to_owned();
+    let url = addresses::remind(url.as_deref(), snapshot.state.url.as_deref());
     let selected = snapshot.state.selected_tests.get(&url).copied();
     let Some(id) = (if production { None } else { test.or(selected) }) else {
         return;
@@ -113,21 +117,21 @@ fn footer(cli: Option<&Cli>) {
     }
 }
 
-/// `--url`, `--test` and `--production` recovered from arguments clap refused.
+/// `--remind-backend-url`, `--test` and `--production` recovered from arguments clap refused.
 fn raw_selection() -> (Option<String>, Option<uuid::Uuid>, bool) {
     let mut args = std::env::args().skip(1);
-    let (mut url, mut test, mut production) = (std::env::var("REMIND_URL").ok(), None, false);
+    let (mut url, mut test, mut production) = (None, None, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--" => break,
             "--production" => production = true,
-            "--url" => url = args.next(),
+            "--remind-backend-url" => url = args.next(),
             "--test" => test = args.next().and_then(|v| v.parse().ok()),
             _ => {
                 if let Some(value) = arg.strip_prefix("--test=") {
                     test = value.parse().ok();
                 }
-                if let Some(value) = arg.strip_prefix("--url=") {
+                if let Some(value) = arg.strip_prefix("--remind-backend-url=") {
                     url = Some(value.into());
                 }
             }

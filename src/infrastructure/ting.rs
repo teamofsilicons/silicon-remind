@@ -1,9 +1,11 @@
 //! Account-addressed reminder notifications and delegated recipient registration.
 use std::{
+    borrow::Cow,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use chrono_tz::Tz;
 use secrecy::{ExposeSecret as _, SecretString};
 use serde_json::{Value, json};
 use silicon_accounts_client::{IssueAppVerification, IssueUserVerification};
@@ -14,7 +16,7 @@ use super::{
     accounts::AccountsGateway,
     webhook::{ReminderEvent, WebhookDeliveryError},
 };
-use crate::{config::Settings, error::AppError};
+use crate::{config::Settings, domain::MAX_TEXT_BYTES, error::AppError};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Ting {
@@ -169,7 +171,7 @@ impl Ting {
         let proof = self.sender().await?;
         let response = self.http.post(self.endpoint("/v1/tings")).bearer_auth(proof.expose_secret())
             .json(&json!({"type":self.kind(), "for":recipient, "key":event.execution_id, "metadata":{},
-                "data":{"execution_id":event.execution_id,"schedule_id":event.schedule_id,"text":event.text,
+                "data":{"execution_id":event.execution_id,"schedule_id":event.schedule_id,"text":text(event),
                         "scheduled_for":event.scheduled_for,"timezone":event.timezone}}))
             .send().await.map_err(|_| retry("Ting did not confirm delivery"))?;
         let status = response.status();
@@ -210,6 +212,25 @@ impl Ting {
     }
 }
 
+/// A late reminder says so in front of its text, because Remind's type at Ting has no field for
+/// it. The saved text stays as it is.
+fn text(event: &ReminderEvent) -> Cow<'_, str> {
+    if event.late {
+        let zone = event.timezone.parse().unwrap_or(Tz::UTC);
+        let due = event.scheduled_for.with_timezone(&zone);
+        let text = format!(
+            "Late: this was due on {} ({}). {}",
+            due.format("%-d %B %Y at %H:%M"),
+            zone.name(),
+            event.text
+        );
+        if text.len() <= MAX_TEXT_BYTES {
+            return Cow::Owned(text);
+        }
+    }
+    Cow::Borrowed(&event.text)
+}
+
 fn retry(reason: &str) -> WebhookDeliveryError {
     WebhookDeliveryError::Retryable {
         reason: reason.to_owned(),
@@ -218,5 +239,47 @@ fn retry(reason: &str) -> WebhookDeliveryError {
 fn unavailable() -> AppError {
     AppError::DependencyUnavailable {
         dependency: "Ting registration",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone as _, Utc};
+    use uuid::Uuid;
+
+    use super::{MAX_TEXT_BYTES, ReminderEvent, text};
+
+    fn event(saved: &str, late: bool) -> ReminderEvent {
+        ReminderEvent {
+            execution_id: Uuid::from_u128(1),
+            schedule_id: Uuid::from_u128(2),
+            silicon_id: "si:one".to_owned(),
+            silicon_uuid: None,
+            text: saved.to_owned(),
+            scheduled_for: Utc
+                .with_ymd_and_hms(2026, 12, 26, 3, 30, 0)
+                .single()
+                .unwrap_or_default(),
+            timezone: "Asia/Calcutta".to_owned(),
+            late,
+        }
+    }
+
+    #[test]
+    fn a_late_reminder_says_when_it_was_due_in_its_own_zone() {
+        assert_eq!(text(&event("Call Asha", false)), "Call Asha");
+        assert_eq!(
+            text(&event("Call Asha", true)),
+            "Late: this was due on 26 December 2026 at 09:00 (Asia/Calcutta). Call Asha"
+        );
+    }
+
+    #[test]
+    fn a_text_with_no_room_for_the_note_goes_out_as_it_is() {
+        let full = "x".repeat(MAX_TEXT_BYTES);
+        assert_eq!(text(&event(&full, true)), full);
+        let note = text(&event("", true)).len();
+        let fits = "x".repeat(MAX_TEXT_BYTES - note);
+        assert_eq!(text(&event(&fits, true)).len(), MAX_TEXT_BYTES);
     }
 }

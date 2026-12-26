@@ -238,7 +238,7 @@ pub(super) async fn materialize_schedule(
 ) -> anyhow::Result<super::ExecutionRow> {
     let mut transaction = repository.begin().await?;
     let schedule = repository
-        .lock_due_schedules(&mut transaction, now, 100)
+        .lock_due_schedules(&mut transaction, now, 100, &[])
         .await?
         .into_iter()
         .find(|schedule| schedule.id == schedule_id)
@@ -284,7 +284,7 @@ pub(super) async fn due_ids(
 ) -> anyhow::Result<Vec<Uuid>> {
     let mut transaction = repository.begin().await?;
     let ids = repository
-        .lock_due_schedules(&mut transaction, now, 100)
+        .lock_due_schedules(&mut transaction, now, 100, &[])
         .await?
         .into_iter()
         .map(|row| row.id)

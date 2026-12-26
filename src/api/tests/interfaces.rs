@@ -1,10 +1,9 @@
 //! A standalone frontend uses the public API, a real Postgres worker, and two independent receivers.
 use anyhow::{Context as _, ensure};
 use axum::body::Body;
-use chrono::Utc;
 use http::{Request, StatusCode};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 use tower::ServiceExt as _;
 use wiremock::{
     Mock, ResponseTemplate,
@@ -13,14 +12,13 @@ use wiremock::{
 
 use super::Harness;
 use crate::{
-    application::ports::SystemClock,
     config::Settings,
     domain::ActorKind,
     infrastructure::webhook::WebhookClient,
     metrics::Metrics,
     worker::{
         delivery::{DeliveryProcessor, DeliveryProcessorConfig},
-        scheduler::materialize_due,
+        scheduler::{LeftOut, materialize_due},
     },
 };
 
@@ -76,7 +74,7 @@ async fn browser_can_preflight_and_read_auth_errors() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn create_due(h: &Harness, token: &str, key: &str) -> anyhow::Result<String> {
+pub(super) async fn create_due(h: &Harness, token: &str, key: &str) -> anyhow::Result<String> {
     let (status, created) = h.send("POST", "/api/v2/schedules", Some(token),
         Some(json!({"text":"Check the build","kind":"one_time","timezone":"UTC","cron":"* * * * *"})),
         &[("idempotency-key",key)]).await?;
@@ -142,12 +140,19 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
             max_concurrency: 1,
             retry: settings.retry,
         },
-        Arc::new(SystemClock),
         Metrics::new(),
     )
     .with_ting(state.ting.clone());
     let tick = async || -> anyhow::Result<()> {
-        materialize_due(&state.repository, "e2e", Utc::now(), 4, &state.metrics).await?;
+        materialize_due(
+            &state.repository,
+            "e2e",
+            state.repository.now().await?,
+            4,
+            &state.metrics,
+            &LeftOut::default(),
+        )
+        .await?;
         assert_eq!(worker.run_once().await?, 1);
         Ok(())
     };
@@ -155,7 +160,7 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
     tick().await?;
     let page = h.send("GET", &history, Some(&token), None, &[]).await?.1;
     let item = &page["items"][0];
-    assert_eq!(item["status"], "delivered");
+    assert_eq!(item["status"], "delivered", "{item}");
     assert_eq!(item["ting_status"], "accepted");
     assert_eq!(item["webhook_status"], "none");
     assert!(item["hook_event_id"].is_null());

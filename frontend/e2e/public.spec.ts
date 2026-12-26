@@ -3,6 +3,7 @@
  * Everything is read from lib/app.config.ts, so these tests keep working when an app adopts the kit.
  */
 import { expect, test } from "@playwright/test";
+import { IRIS, REMIND_DOCS } from "../lib/endpoints";
 import { ACCOUNTS, appConfig, BASE, sameOrigin } from "./support";
 
 const home = appConfig.home;
@@ -19,11 +20,11 @@ test("the landing page says what the app is, how to install it and how to sign i
   await expect(page.locator("h1")).toHaveCount(1);
   await expect(page.getByRole("main")).toHaveCount(1);
   await expect(page.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#main");
-  await expect(page.getByRole("link", { name: "Read the docs" })).toHaveAttribute("href", appConfig.links.docs);
+  await expect(page.getByRole("link", { name: "Read the docs" })).toHaveAttribute("href", REMIND_DOCS);
 
   const headers = response!.headers();
   expect(headers["content-security-policy"]).toMatch(/script-src 'self' 'nonce-[^']+' 'strict-dynamic'/);
-  expect(headers["content-security-policy"]).toContain(`img-src 'self' data: blob: ${ACCOUNTS} https://iris.teamofsilicons.com`);
+  expect(headers["content-security-policy"]).toContain(`img-src 'self' data: blob: ${process.env.SILICON_ACCOUNTS_BACKEND_URL} ${IRIS}`);
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["x-frame-options"]).toBe("DENY");
   expect(headers["x-content-type-options"]).toBe("nosniff");

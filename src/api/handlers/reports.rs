@@ -98,8 +98,9 @@ pub(crate) async fn create(
 pub(crate) async fn get(
     ScopedState(state): ScopedState,
     Extension(actor): Extension<Actor>,
-    Path(id): Path<Uuid>,
+    path: Result<Path<Uuid>, rejection::PathRejection>,
 ) -> Result<Json<BugReportResponse>, AppError> {
+    let Path(id) = path.map_err(|_| AppError::Validation)?;
     sqlx::query_as("SELECT id,status,failure_reason FROM bug_reports WHERE id=$1 AND org_id IS NULL AND actor_id=$2")
         .bind(id).bind(&actor.uuid).fetch_optional(state.repository.pool()).await.map_err(db)?
         .map(Json).ok_or(AppError::NotFound)

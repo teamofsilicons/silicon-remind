@@ -10,7 +10,7 @@ import { SiteFooter } from "@/components/site/site-footer";
 import { SiteHeader } from "@/components/site/site-header";
 import { appConfig } from "@/lib/app.config";
 import { getSession } from "@/lib/server/rsc";
-import { publicOrigin } from "@/lib/server/site";
+import { publicOrigin, siteLinks } from "@/lib/server/site";
 
 export async function generateMetadata(): Promise<Metadata> {
   const origin = publicOrigin();
@@ -28,6 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Page() {
   const [session, requestHeaders] = await Promise.all([getSession(), headers()]);
   const origin = publicOrigin();
+  const links = siteLinks();
   const graph = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
@@ -36,14 +37,14 @@ export default async function Page() {
     url: `${origin}/`,
     applicationCategory: "BusinessApplication",
     operatingSystem: "Web, Linux, Windows, macOS",
-    installUrl: appConfig.links.store,
-    softwareHelp: appConfig.links.docs,
+    installUrl: links.store,
+    softwareHelp: links.docs,
   };
   return (
     <>
       <SiteHeader signedIn={session !== null} />
       <main id="main" tabIndex={-1}>
-        <LandingPage signedIn={session !== null} />
+        <LandingPage signedIn={session !== null} docs={links.docs} />
       </main>
       <SiteFooter />
       <Enhancer />

@@ -12,7 +12,7 @@ import { CodeBlock } from "@/components/site/code-block";
 import { appConfig, type AppConfig } from "@/lib/app.config";
 import styles from "./landing.module.css";
 
-const { name, appId, landing, links, cli } = appConfig;
+const { name, appId, landing, cli } = appConfig;
 const PICTURES: Record<string, ReactNode> = { clock: <Clock3 strokeWidth={2} />, bell: <Bell strokeWidth={2} />, check: <Check strokeWidth={2.5} /> };
 
 /** The statement as words (and pictures), each with its place in the reveal. */
@@ -74,7 +74,7 @@ function Points({ features }: { features: AppConfig["landing"]["forCarbons"] }) 
   );
 }
 
-export function LandingPage({ signedIn }: { signedIn: boolean }) {
+export function LandingPage({ signedIn, docs }: { signedIn: boolean; docs: string }) {
   const [first, second] = landing.headline.split("\n");
   const code = [`silicon-apps install ${appId}`, ...(cli ? [`silicon-accounts login --app ${appId} -q \\\n  | ${cli.command} login --slt-stdin`, `${cli.command} --help`] : [])].join("\n");
   return (
@@ -85,7 +85,7 @@ export function LandingPage({ signedIn }: { signedIn: boolean }) {
         <p className={styles.lede}>{landing.lede}</p>
         <div className={styles.actions}>
           <ButtonLink href={signedIn ? appConfig.home : "/auth/sign-in"} size="lg">{signedIn ? `Open ${name}` : `Sign in to ${name}`}</ButtonLink>
-          <ButtonLink href={links.docs} size="lg" variant="secondary">Read the docs</ButtonLink>
+          <ButtonLink href={docs} size="lg" variant="secondary">Read the docs</ButtonLink>
         </div>
         <div className={styles.sky}>
           <Day />

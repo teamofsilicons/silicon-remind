@@ -1,15 +1,18 @@
 # Production deployment and releases
 
-Production Remind runs on one ARM64 EC2 host, which it shares with other apps: the API, the worker, the web and the
-documentation site behind Caddy. The [live server record](../deploy/aws/live/README.md) lists its services, ports and
-files. The [standalone guide](../deploy/aws/README-standalone.md) describes the host used until 2026-12-25; do not
-release with its commands. The AWS profile is
-`silicon-deployment`, account `234951665042`, region `us-east-1`. Public names:
+Remind's backend, the API and the worker, runs behind Caddy on one ARM64 EC2 host, which it shares with other apps. Its
+pages, the web and the documentation site, run on Vercel, and AWS serves no pages. The
+[move to these addresses](migration/backend-address.md) lists what has to happen before that is live.
 
-- `https://api.remind.teamofsilicons.com`: the API (`/api/*`, `/health/*`) and the Silicon Accounts app
+The [live server record](../deploy/aws/live/README.md) lists the services, ports and files of the host. The
+[standalone guide](../deploy/aws/README-standalone.md) describes the host used until 2026-12-25; do not release with its
+commands. The AWS profile is `silicon-deployment`, region `us-east-1`. Public names:
+
+- `https://backend.remind.teamofsilicons.com` (AWS): the API (`/api/*`, `/health/*`) and the Silicon Accounts app
   webhook (`/webhook/`).
-- `https://remind.teamofsilicons.com`: the web, which signs Carbons in on the Silicon Accounts pages.
-- `https://docs.remind.teamofsilicons.com`: these docs.
+- `https://remind.teamofsilicons.com` (Vercel): the web, which signs Carbons in on the Silicon Accounts pages and calls
+  the API from its own server code.
+- `https://docs.remind.teamofsilicons.com` (Vercel): these docs.
 
 ## Silicon Accounts and Silicon Apps
 
@@ -21,9 +24,9 @@ Remind is the app `remind` at both. At Silicon Accounts its sign-in setup must h
 - `device_flow: true` (Carbons' `remind login`) and `public_client: true` (the CLI exchanges Silicons' short-lived
   tokens and refreshes with `client_id=remind` alone; it never holds the secret).
 
-Its app webhook is `https://api.remind.teamofsilicons.com/webhook/`, with `custodian_change` picked besides the
+Its app webhook is `https://backend.remind.teamofsilicons.com/webhook/`, with `custodian_change` picked besides the
 default events. The app secret and the webhook secret go into the runtime secret (`REMIND_APP_SECRET`,
-`REMIND_ACCOUNTS_WEBHOOK_SECRET`); the web reads the app secret from the same place. `REMIND_PROOF_ISSUERS` is
+`REMIND_ACCOUNTS_WEBHOOK_SECRET`); the web has the app secret in its Vercel settings. `REMIND_PROOF_ISSUERS` is
 `remind.schedules.read=interface`, so the Silicon Interface can read reminders for an account with a User
 verification proof. The [service-only routes](internal-api.md) describe the webhook.
 
@@ -59,12 +62,12 @@ Silicon and records a separate outcome for any configured webhook copies.
    the `remind-api` and `remind-worker` binaries from that image. Stop writers if the migration needs it, take database
    backups, run `remind-migrate` with the migration owner's credentials, and re-apply
    [runtime-grants.sql](../deploy/runtime-grants.sql) before replacing the binaries.
-4. **Web.** Build the standalone Next.js server from `frontend/`.
-5. **Docs.** `npm ci && npm run build && npm run check` in `docs-site/`. The host serves `docs-site/dist/` from
-   `/opt/remind/docs`.
+4. **Web.** Vercel builds `frontend/` ([vercel.json](../frontend/vercel.json)). To host it yourself, build the
+   standalone server with the [Dockerfile](../frontend/Dockerfile).
+5. **Docs.** Vercel builds `docs-site/` ([vercel.json](../docs-site/vercel.json)): `npm run build && npm run check`.
 
-The commands that install steps 3 to 5 on the current host are not in this repository yet. `deploy/aws/deploy-web.py`
-and `deploy/aws/deploy-standalone.sh` were written for the previous host.
+The commands that install step 3 on the current host are not in this repository yet. `deploy/aws/deploy-web.py` and
+`deploy/aws/deploy-standalone.sh` were written for the previous host.
 
 Migrations are forward-only: rolling back an image does not undo them. Check public `/health/ready`,
 `GET /api/versions` (`"current": 2`), a Silicon signing in with `remind login` and creating a reminder, and its
@@ -85,8 +88,8 @@ to 1. For updates, keep every existing stack parameter unless you mean to change
 
 ## DNS
 
-Namecheap manages `teamofsilicons.com`. `api.remind` and `backend.remind` are A records to the host's public IP;
-`remind` and `docs.remind` are CNAMEs of `backend.remind`, so keep that record although its service is retired. Change
-only these records; never replace unrelated records from a stale zone snapshot.
+Namecheap manages `teamofsilicons.com`. `backend.remind` is an A record to the host's public IP.
+`remind` and `docs.remind` point to Vercel. Until the move they are CNAMEs of `backend.remind`, so keep that record.
+Change only these records; never replace unrelated records from a stale zone snapshot.
 
 Earlier deployments, with their digests and evidence, are recorded in [docs/history/deploy/](history/deploy/).

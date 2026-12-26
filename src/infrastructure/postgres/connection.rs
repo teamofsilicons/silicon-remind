@@ -44,6 +44,9 @@ const REQUIRED_SCHEMA_FIELDS: &[(&str, &str)] = &[
     ("reminder_viewers", "viewer_uuid"),
     ("silicon_allowances", "allowed_uuid"),
     ("hook_destinations", "aad_version"),
+    ("execution_webhook_deliveries", "destination_id"),
+    ("request_counts", "used"),
+    ("accounts", "refresh_claimed_until"),
 ];
 
 /// PostgreSQL dependency or schema-readiness failure.
@@ -71,11 +74,28 @@ pub enum HealthCheckError {
 /// Returns a `SQLx` error if the URL is invalid, a session cannot be configured,
 /// or the initial database connection cannot be established.
 pub async fn connect(settings: &DatabaseSettings) -> Result<PgPool, sqlx::Error> {
+    let (pool, options) = pool_options(settings)?;
+    pool.connect_with(options).await
+}
+
+/// A pool like [`connect`]'s that connects with its first query, for a database the process can
+/// start without.
+///
+/// # Errors
+///
+/// Returns a `SQLx` error if the URL is invalid.
+pub fn connect_lazy(settings: &DatabaseSettings) -> Result<PgPool, sqlx::Error> {
+    let (pool, options) = pool_options(settings)?;
+    Ok(pool.connect_lazy_with(options))
+}
+
+fn pool_options(
+    settings: &DatabaseSettings,
+) -> Result<(PgPoolOptions, PgConnectOptions), sqlx::Error> {
     let connect_options = PgConnectOptions::from_str(settings.url.expose_secret())?
         .application_name("silicon-remind");
     let statement_timeout = settings.statement_timeout;
-
-    PgPoolOptions::new()
+    let pool = PgPoolOptions::new()
         .max_connections(settings.max_connections.get())
         .min_connections(settings.min_connections)
         .acquire_timeout(settings.acquire_timeout)
@@ -95,9 +115,8 @@ pub async fn connect(settings: &DatabaseSettings) -> Result<PgPool, sqlx::Error>
 
                 Ok(())
             })
-        })
-        .connect_with(connect_options)
-        .await
+        });
+    Ok((pool, connect_options))
 }
 
 /// Applies all embedded migrations in version order.

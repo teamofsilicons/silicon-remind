@@ -15,12 +15,26 @@ use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use thiserror::Error;
 use url::Url;
 
+use crate::endpoints;
+
 const MAX_KEYRING_KEYS: usize = 16;
 const MAX_WORKER_BATCH_SIZE: usize = 10_000;
 const MIN_PRODUCTION_SECRET_BYTES: usize = 32;
 
-/// Production Silicon Accounts origin, used when `ACCOUNTS_URL` is unset.
-pub const DEFAULT_ACCOUNTS_URL: &str = "https://accounts.teamofsilicons.com";
+/// Remind's own backend address.
+const REMIND_BACKEND_NAME: &str = "SILICON_REMIND_BACKEND_URL";
+/// Where Silicon Accounts is called.
+const ACCOUNTS_BACKEND_NAME: &str = "SILICON_ACCOUNTS_BACKEND_URL";
+/// Where Ting is called.
+const TING_BACKEND_NAME: &str = "SILICON_TING_BACKEND_URL";
+/// Names Remind 0.7 read, and what replaces them. Remind does not start while one is set:
+/// ignoring it would quietly send calls, and the app secret, to the hosted services.
+const RENAMED_VARIABLES: &[(&str, &str)] = &[
+    ("REMIND_PUBLIC_BASE_URL", REMIND_BACKEND_NAME),
+    ("ACCOUNTS_API_URL", ACCOUNTS_BACKEND_NAME),
+    ("ACCOUNTS_URL", ACCOUNTS_BACKEND_NAME),
+    ("REMIND_TING_URL", TING_BACKEND_NAME),
+];
 /// Remind's app id at Silicon Accounts, used when `REMIND_APP_ID` is unset.
 pub const DEFAULT_APP_ID: &str = "remind";
 /// Proof scope that lets another app read reminders for an account.
@@ -53,10 +67,12 @@ pub struct Settings {
     pub testing_database: Option<DatabaseSettings>,
     /// Silicon Accounts: token verification, lookups, proofs and the app webhook.
     pub accounts: AccountsSettings,
-    /// Ting API origin for account notifications. Production uses the hosted service by default.
+    /// Ting's backend (`SILICON_TING_BACKEND_URL`). Production uses the hosted service by default.
     pub ting_url: Option<Url>,
     /// Versioned data-encryption keys.
     pub encryption: EncryptionSettings,
+    /// Remind's documentation (`SILICON_REMIND_DOCS_URL`), linked from API answers.
+    pub docs_url: Url,
     /// Generic outbound webhook delivery client.
     pub webhook: WebhookSettings,
     /// Durable worker polling and lease policy.
@@ -133,7 +149,7 @@ impl FromStr for RuntimeEnvironment {
 pub struct ServerSettings {
     /// Address on which the API listens.
     pub bind_addr: SocketAddr,
-    /// Canonical externally visible API URL.
+    /// This backend's own public address (`SILICON_REMIND_BACKEND_URL`).
     pub public_base_url: Url,
     /// Maximum time allowed for one HTTP request.
     pub request_timeout: Duration,
@@ -164,10 +180,9 @@ pub struct DatabaseSettings {
 /// Silicon Accounts, Remind's only identity provider.
 #[derive(Clone, Debug)]
 pub struct AccountsSettings {
-    /// Public Silicon Accounts origin (`ACCOUNTS_URL`). Access tokens carry it as `iss`.
-    pub url: Url,
-    /// Server-to-server origin (`ACCOUNTS_API_URL`, defaults to `url`).
-    pub api_url: Url,
+    /// The Silicon Accounts backend (`SILICON_ACCOUNTS_BACKEND_URL`), the only address of
+    /// Silicon Accounts to set. Every call goes here, and it names the issuer of its tokens.
+    pub backend_url: Url,
     /// Remind's app id (`REMIND_APP_ID`); access tokens must carry it as `aud`.
     pub app_id: String,
     /// Remind's app secret (`REMIND_APP_SECRET`), used only server to server.
@@ -377,30 +392,25 @@ impl Settings {
         reason = "Typed environment settings are assembled in one place"
     )]
     fn from_source(source: &impl ConfigSource) -> Result<Self, SettingsError> {
+        refuse_renamed(source)?;
         let environment = parse_or(source, "REMIND_ENVIRONMENT", "development")?;
         let server = ServerSettings {
             bind_addr: parse_or(source, "REMIND_BIND_ADDR", "127.0.0.1:8080")?,
-            public_base_url: parse_or(source, "REMIND_PUBLIC_BASE_URL", "http://127.0.0.1:8080")?,
+            public_base_url: own_address(source, environment)?,
             request_timeout: duration_secs(source, "REMIND_REQUEST_TIMEOUT_SECONDS", 15)?,
             max_body_bytes: positive_size(source, "REMIND_MAX_BODY_BYTES", 1_048_576)?,
             max_concurrent_requests: parse_or(source, "REMIND_MAX_CONCURRENT_REQUESTS", "1024")?,
-            shutdown_timeout: duration_secs(source, "REMIND_SHUTDOWN_TIMEOUT_SECONDS", 30)?,
+            shutdown_timeout: duration_secs(source, "REMIND_SHUTDOWN_TIMEOUT_SECONDS", 20)?,
         };
 
         let database = database_settings(source, DatabaseProfile::Runtime)?;
         let testing_database = testing_database_settings(source, &database, environment)?;
         let accounts = accounts_settings(source, environment)?;
-        let ting_url = if environment == RuntimeEnvironment::Production
-            || optional(source, "REMIND_TING_URL").is_some()
-        {
-            Some(accounts_origin(
-                source,
-                "REMIND_TING_URL",
-                Some("https://backend.ting.teamofsilicons.com"),
-                environment,
-            )?)
-        } else {
-            None
+        let ting_url = match service_origin(source, TING_BACKEND_NAME, environment)? {
+            None if environment == RuntimeEnvironment::Production => {
+                Some(known(endpoints::TING_BACKEND)?)
+            }
+            chosen => chosen,
         };
         let encryption = encryption_settings(source)?;
         let webhook = WebhookSettings {
@@ -446,6 +456,7 @@ impl Settings {
             testing_database,
             accounts,
             ting_url,
+            docs_url: docs_address(source)?,
             encryption,
             webhook,
             worker,
@@ -484,7 +495,7 @@ impl Settings {
         let key = URL_SAFE_NO_PAD.encode([7_u8; 32]);
         Self::from_source(&Values(BTreeMap::from([
             ("REMIND_DATABASE_URL", database_url.to_owned()),
-            ("ACCOUNTS_URL", accounts_url.to_owned()),
+            (ACCOUNTS_BACKEND_NAME, accounts_url.to_owned()),
             ("REMIND_APP_SECRET", "sa_app_remind_test_secret".to_owned()),
             (
                 "REMIND_ACCOUNTS_WEBHOOK_SECRET",
@@ -570,7 +581,7 @@ fn database_settings(
             "REMIND_DATABASE_MAX_CONNECTIONS",
             "REMIND_DATABASE_ACQUIRE_TIMEOUT_SECONDS",
             "REMIND_DATABASE_STATEMENT_TIMEOUT_SECONDS",
-            "16",
+            "5",
             3,
             10,
         ),
@@ -652,17 +663,7 @@ fn accounts_settings(
     source: &impl ConfigSource,
     environment: RuntimeEnvironment,
 ) -> Result<AccountsSettings, SettingsError> {
-    let url = accounts_origin(
-        source,
-        "ACCOUNTS_URL",
-        Some(DEFAULT_ACCOUNTS_URL),
-        environment,
-    )?;
-    let api_url = if optional(source, "ACCOUNTS_API_URL").is_some() {
-        accounts_origin(source, "ACCOUNTS_API_URL", None, environment)?
-    } else {
-        url.clone()
-    };
+    let backend_url = accounts_backend(source, environment)?;
     let app_id = value_or(source, "REMIND_APP_ID", DEFAULT_APP_ID);
     if !is_app_id(&app_id) {
         return Err(invalid(
@@ -678,8 +679,7 @@ fn accounts_settings(
         validate_secret_strength("REMIND_APP_SECRET", &app_secret)?;
     }
     Ok(AccountsSettings {
-        url,
-        api_url,
+        backend_url,
         app_id,
         app_secret,
         webhook_secrets,
@@ -689,28 +689,82 @@ fn accounts_settings(
     })
 }
 
-/// Parses a Silicon Accounts origin: https, or http only for this machine.
-fn accounts_origin(
+/// Where Silicon Accounts is called.
+fn accounts_backend(
     source: &impl ConfigSource,
-    name: &'static str,
-    default: Option<&str>,
     environment: RuntimeEnvironment,
 ) -> Result<Url, SettingsError> {
-    let raw = match default {
-        Some(default) => value_or(source, name, default),
-        None => required(source, name)?,
+    match service_origin(source, ACCOUNTS_BACKEND_NAME, environment)? {
+        Some(url) => Ok(url),
+        None => known(endpoints::ACCOUNTS_BACKEND),
+    }
+}
+
+/// Stops at the first variable of [`RENAMED_VARIABLES`] that is still set.
+fn refuse_renamed(source: &impl ConfigSource) -> Result<(), SettingsError> {
+    RENAMED_VARIABLES
+        .iter()
+        .find(|(former, _)| optional(source, former).is_some())
+        .map_or(Ok(()), |(former, name)| {
+            Err(invalid(
+                former,
+                format!("is no longer read; set {name} instead"),
+            ))
+        })
+}
+
+/// Remind's own public address. Production defaults to the hosted one and needs https.
+fn own_address(
+    source: &impl ConfigSource,
+    environment: RuntimeEnvironment,
+) -> Result<Url, SettingsError> {
+    let production = environment == RuntimeEnvironment::Production;
+    let name = REMIND_BACKEND_NAME;
+    let Some(raw) = optional(source, name) else {
+        return known(if production {
+            endpoints::REMIND_BACKEND
+        } else {
+            "http://127.0.0.1:8080"
+        });
     };
-    let url = Url::parse(&raw).map_err(|_| {
-        invalid(
-            name,
-            "must be an absolute URL such as https://accounts.teamofsilicons.com",
-        )
-    })?;
+    let url: Url = parse(name, &raw)?;
+    validate_http_url(name, &url)?;
+    if production {
+        require_https(name, &url)?;
+    }
+    Ok(url)
+}
+
+/// Remind's documentation address, without a trailing slash in its path.
+fn docs_address(source: &impl ConfigSource) -> Result<Url, SettingsError> {
+    const NAME: &str = "SILICON_REMIND_DOCS_URL";
+    let url: Url = parse_or(source, NAME, endpoints::REMIND_DOCS)?;
+    validate_http_url(NAME, &url)?;
+    Ok(url)
+}
+
+/// An address of [`crate::endpoints`] as a URL.
+fn known(address: &'static str) -> Result<Url, SettingsError> {
+    Url::parse(address).map_err(|_| invalid("endpoints", "a built-in address is not a URL"))
+}
+
+/// Reads a service's origin when it is set: https, or http only for this machine.
+fn service_origin(
+    source: &impl ConfigSource,
+    name: &'static str,
+    environment: RuntimeEnvironment,
+) -> Result<Option<Url>, SettingsError> {
+    let Some(raw) = optional(source, name) else {
+        return Ok(None);
+    };
+    let example = endpoints::ACCOUNTS_BACKEND;
+    let url = Url::parse(&raw)
+        .map_err(|_| invalid(name, format!("must be an absolute URL such as {example}")))?;
     validate_http_url(name, &url)?;
     if !matches!(url.path(), "" | "/") {
         return Err(invalid(
             name,
-            "must be an origin without a path, such as https://accounts.teamofsilicons.com",
+            format!("must be an origin without a path, such as {example}"),
         ));
     }
     if url.scheme() == "http" && !is_loopback(&url) {
@@ -722,7 +776,7 @@ fn accounts_origin(
     if environment == RuntimeEnvironment::Production {
         require_https(name, &url)?;
     }
-    Ok(url)
+    Ok(Some(url))
 }
 
 /// Returns whether a URL names this machine.
@@ -784,24 +838,14 @@ pub fn lookup_settings_from_env(
     if optional(&source, "REMIND_APP_SECRET").is_none() {
         return Ok(None);
     }
-    let url = accounts_origin(
-        &source,
-        "ACCOUNTS_URL",
-        Some(DEFAULT_ACCOUNTS_URL),
-        environment,
-    )?;
-    let api_url = if optional(&source, "ACCOUNTS_API_URL").is_some() {
-        accounts_origin(&source, "ACCOUNTS_API_URL", None, environment)?
-    } else {
-        url.clone()
-    };
+    refuse_renamed(&source)?;
+    let backend_url = accounts_backend(&source, environment)?;
     let app_id = value_or(&source, "REMIND_APP_ID", DEFAULT_APP_ID);
     if !is_app_id(&app_id) {
         return Err(invalid("REMIND_APP_ID", "must be an app id"));
     }
     Ok(Some(AccountsSettings {
-        url,
-        api_url,
+        backend_url,
         app_id,
         app_secret: required_secret(&source, "REMIND_APP_SECRET")?,
         webhook_secrets: Vec::new(),
@@ -824,7 +868,6 @@ pub fn retired_variables_present() -> Vec<&'static str> {
 fn validate_cross_field_policy(settings: &Settings) -> Result<(), SettingsError> {
     let Settings {
         environment,
-        server,
         database,
         webhook,
         worker,
@@ -832,8 +875,6 @@ fn validate_cross_field_policy(settings: &Settings) -> Result<(), SettingsError>
         retention,
         ..
     } = settings;
-    validate_http_url("REMIND_PUBLIC_BASE_URL", &server.public_base_url)?;
-
     if worker.batch_size.get() > MAX_WORKER_BATCH_SIZE {
         return Err(invalid("REMIND_WORKER_BATCH_SIZE", "must be at most 10000"));
     }
@@ -912,7 +953,6 @@ fn validate_cross_field_policy(settings: &Settings) -> Result<(), SettingsError>
     }
 
     validate_database_transport(*environment, database, "REMIND_DATABASE_URL")?;
-    require_https("REMIND_PUBLIC_BASE_URL", &server.public_base_url)?;
     Ok(())
 }
 
@@ -1207,6 +1247,7 @@ mod tests {
     use std::{collections::BTreeMap, net::SocketAddr};
 
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use secrecy::ExposeSecret as _;
 
     use super::{
         ConfigSource, MigrationSettings, ProofIssuers, RuntimeEnvironment, Settings, SettingsError,
@@ -1270,10 +1311,13 @@ mod tests {
         assert!(settings.encryption.current_key().is_some());
 
         assert_eq!(
-            settings.accounts.url.as_str(),
-            "https://accounts.teamofsilicons.com/"
+            settings.accounts.backend_url.as_str(),
+            "https://backend.accounts.teamofsilicons.com/"
         );
-        assert_eq!(settings.accounts.api_url, settings.accounts.url);
+        assert_eq!(
+            settings.docs_url.as_str(),
+            "https://docs.remind.teamofsilicons.com/"
+        );
         assert_eq!(settings.accounts.app_id, "remind");
         assert_eq!(settings.accounts.webhook_secrets.len(), 1);
         assert!(settings.accounts.proof_issuers.is_empty());
@@ -1304,40 +1348,69 @@ mod tests {
             "http://[::1]:9590",
         ] {
             let mut source = valid_source();
-            source.0.insert("ACCOUNTS_URL", local.to_owned());
+            source
+                .0
+                .insert("SILICON_ACCOUNTS_BACKEND_URL", local.to_owned());
             let settings = Settings::from_source(&source)?;
-            assert_eq!(settings.accounts.url.scheme(), "http");
+            assert_eq!(settings.accounts.backend_url.scheme(), "http");
         }
         let mut source = valid_source();
-        source
-            .0
-            .insert("ACCOUNTS_URL", "http://accounts.example".to_owned());
+        source.0.insert(
+            "SILICON_ACCOUNTS_BACKEND_URL",
+            "http://accounts.example".to_owned(),
+        );
         assert_eq!(
             rejected(&source),
             Some((
-                "ACCOUNTS_URL",
+                "SILICON_ACCOUNTS_BACKEND_URL",
                 "may use http only for this machine (localhost, 127.0.0.1 or ::1); use https"
                     .to_owned()
             ))
         );
         let mut source = valid_source();
-        source
-            .0
-            .insert("ACCOUNTS_URL", "https://accounts.example/v1".to_owned());
+        source.0.insert(
+            "SILICON_ACCOUNTS_BACKEND_URL",
+            "https://accounts.example/v1".to_owned(),
+        );
         assert_eq!(
             rejected(&source).map(|(name, _)| name),
-            Some("ACCOUNTS_URL")
+            Some("SILICON_ACCOUNTS_BACKEND_URL")
         );
+        Ok(())
+    }
 
+    #[test]
+    fn every_address_can_be_set_and_an_earlier_name_stops_the_start() -> Result<(), SettingsError> {
         let mut source = valid_source();
-        source
-            .0
-            .insert("ACCOUNTS_URL", "http://localhost:9590".to_owned());
-        source
-            .0
-            .insert("ACCOUNTS_API_URL", "http://127.0.0.1:9589".to_owned());
+        source.0.extend([
+            (
+                "SILICON_REMIND_BACKEND_URL",
+                "https://remind.example".to_owned(),
+            ),
+            (
+                "SILICON_TING_BACKEND_URL",
+                "https://ting.example".to_owned(),
+            ),
+        ]);
         let settings = Settings::from_source(&source)?;
-        assert_eq!(settings.accounts.api_url.as_str(), "http://127.0.0.1:9589/");
+        assert_eq!(
+            settings.server.public_base_url.as_str(),
+            "https://remind.example/"
+        );
+        assert_eq!(
+            settings.ting_url.map(String::from).as_deref(),
+            Some("https://ting.example/")
+        );
+        for (former, name) in super::RENAMED_VARIABLES {
+            let mut source = valid_source();
+            source
+                .0
+                .insert(former, "https://earlier.example".to_owned());
+            assert_eq!(
+                rejected(&source),
+                Some((*former, format!("is no longer read; set {name} instead")))
+            );
+        }
         Ok(())
     }
 
@@ -1413,6 +1486,57 @@ mod tests {
         ));
     }
 
+    /// Every pod has the certificates of the databases at this path.
+    #[test]
+    fn production_accepts_the_databases_of_a_pod() -> anyhow::Result<()> {
+        const POD: &str = "?sslmode=verify-full&sslrootcert=/certificates/rds.pem";
+        let address = |database: &str| format!("postgres://remind:remind@db.example/{database}");
+        let mut source = valid_source();
+        for (name, value) in [
+            ("REMIND_ENVIRONMENT", "production".to_owned()),
+            ("REMIND_DATABASE_URL", address("remind") + POD),
+            ("REMIND_TEST_DATABASE_URL", address("remind_testing") + POD),
+            ("REMIND_MIGRATOR_DATABASE_URL", address("remind") + POD),
+            (
+                "REMIND_TEST_MIGRATOR_DATABASE_URL",
+                address("remind_testing") + POD,
+            ),
+            (
+                "REMIND_APP_SECRET",
+                "a-production-accounts-secret-that-is-long-enough".to_owned(),
+            ),
+        ] {
+            source.0.insert(name, value);
+        }
+        let settings = Settings::from_source(&source)?;
+        let migration = MigrationSettings::from_source(&source)?;
+        for database in [
+            Some(settings.database),
+            settings.testing_database,
+            Some(migration.database),
+            migration.testing_database,
+        ] {
+            let options: sqlx::postgres::PgConnectOptions = database
+                .ok_or_else(|| anyhow::anyhow!("a database is missing"))?
+                .url
+                .expose_secret()
+                .parse()?;
+            assert!(matches!(
+                options.get_ssl_mode(),
+                sqlx::postgres::PgSslMode::VerifyFull
+            ));
+        }
+        for name in ["REMIND_DATABASE_URL", "REMIND_TEST_DATABASE_URL"] {
+            let mut unchecked = valid_source();
+            unchecked.0.clone_from(&source.0);
+            unchecked
+                .0
+                .insert(name, address(&name.to_lowercase()) + "?sslmode=require");
+            assert_eq!(rejected(&unchecked).map(|(refused, _)| refused), Some(name));
+        }
+        Ok(())
+    }
+
     #[test]
     fn production_settings_do_not_require_a_hook_service() {
         let mut source = valid_source();
@@ -1424,7 +1548,7 @@ mod tests {
             "postgres://remind:remind@db.example/remind?sslmode=verify-full".to_owned(),
         );
         source.0.insert(
-            "REMIND_PUBLIC_BASE_URL",
+            "SILICON_REMIND_BACKEND_URL",
             "https://remind.example".to_owned(),
         );
         source.0.insert(
@@ -1444,12 +1568,16 @@ mod tests {
             "REMIND_APP_SECRET",
             "a-production-accounts-secret-that-is-long-enough".to_owned(),
         );
-        source
-            .0
-            .insert("ACCOUNTS_URL", "http://localhost:9590".to_owned());
+        source.0.insert(
+            "SILICON_ACCOUNTS_BACKEND_URL",
+            "http://localhost:9590".to_owned(),
+        );
         assert_eq!(
             rejected(&source),
-            Some(("ACCOUNTS_URL", "must use https in production".to_owned()))
+            Some((
+                "SILICON_ACCOUNTS_BACKEND_URL",
+                "must use https in production".to_owned()
+            ))
         );
     }
 

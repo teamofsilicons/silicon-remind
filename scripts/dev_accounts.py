@@ -22,8 +22,7 @@ longer matches is replaced (POST /v1/apps/remind/webhook/generate-secret) and th
 Configuration (environment):
   REMIND_TEST_STACK    JSON file describing the stack (the Silicon Accounts testkit's shape): accounts_public_url,
                        accounts_api_url, apps.remind.app_secret and apps.remind.webhook_secret_seeded
-  ACCOUNTS_URL         Silicon Accounts public URL, the token issuer (default: stack file, else http://localhost:9590)
-  ACCOUNTS_API_URL     where Remind calls Silicon Accounts (default: stack file, else ACCOUNTS_URL)
+  SILICON_ACCOUNTS_BACKEND_URL  where Remind calls Silicon Accounts (default: stack file, else http://localhost:9590)
   REMIND_APP_SECRET    remind's app secret at that stack (default: stack file)
   REMIND_DEV_BASE      port block base (default 4180: web 4180, API 4181, worker 4182, delivery receiver 4183)
   REMIND_DEV_PG        PostgreSQL server URL without a database (default postgres://postgres@127.0.0.1:5460)
@@ -123,13 +122,11 @@ class Config:
             except (OSError, ValueError) as error:
                 raise Failure(f"REMIND_TEST_STACK={stack_path} cannot be read as JSON: {error}") from None
         app = (stack.get("apps") or {}).get(APP_ID) or {}
-        self.accounts_url = (environ.get("ACCOUNTS_URL") or stack.get("accounts_public_url")
-                             or "http://localhost:9590").rstrip("/")
-        self.accounts_api_url = (environ.get("ACCOUNTS_API_URL") or stack.get("accounts_api_url")
-                                 or self.accounts_url).rstrip("/")
-        for name, url in (("ACCOUNTS_URL", self.accounts_url), ("ACCOUNTS_API_URL", self.accounts_api_url)):
-            if urlparse(url).hostname not in LOOPBACK:
-                raise Failure(f"{name}={url} is not on this machine; this script only runs against a local stack.")
+        self.accounts_api_url = (environ.get("SILICON_ACCOUNTS_BACKEND_URL") or stack.get("accounts_api_url")
+                                 or stack.get("accounts_public_url") or "http://localhost:9590").rstrip("/")
+        if urlparse(self.accounts_api_url).hostname not in LOOPBACK:
+            raise Failure(f"SILICON_ACCOUNTS_BACKEND_URL={self.accounts_api_url} is not on this machine; "
+                          "this script only runs against a local stack.")
         self.app_secret = environ.get("REMIND_APP_SECRET") or app.get("app_secret") or ""
         if not self.app_secret:
             raise Failure("Remind's app secret is unknown: set REMIND_TEST_STACK to the stack file, or REMIND_APP_SECRET.")
@@ -185,15 +182,14 @@ class Config:
         env.update({
             "REMIND_ENVIRONMENT": "development",
             "REMIND_BIND_ADDR": f"127.0.0.1:{self.api_port}",
-            "REMIND_PUBLIC_BASE_URL": self.api_url,
+            "SILICON_REMIND_BACKEND_URL": self.api_url,
             "REMIND_LOG_FILTER": self.log_filter,
             "NO_COLOR": "1",  # plain log files, easy to read and search
             "REMIND_DATABASE_URL": db,
             "REMIND_MIGRATOR_DATABASE_URL": db,
             "REMIND_TEST_DATABASE_URL": test_db,
             "REMIND_TEST_MIGRATOR_DATABASE_URL": test_db,
-            "ACCOUNTS_URL": self.accounts_url,
-            "ACCOUNTS_API_URL": self.accounts_api_url,
+            "SILICON_ACCOUNTS_BACKEND_URL": self.accounts_api_url,
             "REMIND_APP_ID": APP_ID,
             "REMIND_APP_SECRET": self.app_secret,
             "REMIND_ACCOUNTS_WEBHOOK_SECRET": self.webhook_secret(),
@@ -534,7 +530,7 @@ def status_of(cfg):
             if status == 200 else {"error": status}
     except Failure as error:
         webhook = {"error": str(error)}
-    return {"api": cfg.api_url, "receiver_url": cfg.receiver_url, "accounts": cfg.accounts_url, "services": services,
+    return {"api": cfg.api_url, "receiver_url": cfg.receiver_url, "accounts": cfg.accounts_api_url, "services": services,
             "webhook_at_accounts": webhook, "dir": str(cfg.dir)}
 
 

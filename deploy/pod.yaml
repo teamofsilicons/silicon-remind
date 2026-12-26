@@ -1,0 +1,77 @@
+# What Remind needs to run as pods. The infrastructure project turns it into Kubernetes files.
+# How it works and what the numbers come from: deploy/pods/README.md.
+name: remind
+group: app
+host: backend.remind.teamofsilicons.com
+serve: ["/server", "serve"]
+migrate: ["/server", "migrate"]
+port: 8080
+
+needs:
+  postgres: true
+  # The programs use remind_runtime, which can't change tables (deploy/runtime-grants.sql).
+  # remind_testing owns the separate database of test environments. The migrator owns the rest.
+  postgres_users: [remind_runtime, remind_testing, migrator]
+  files: []
+  valkey: false
+  other: []
+
+env:
+  REMIND_ENVIRONMENT: production. Requires https and checked database certificates, and logs JSON lines
+  SILICON_ACCOUNTS_BACKEND_URL: Where Silicon Accounts answers
+  SILICON_TING_BACKEND_URL: Where Silicon Ting answers
+  SILICON_REMIND_BACKEND_URL: Remind's own public address
+  SILICON_REMIND_DOCS_URL: The docs that answers link to
+  REMIND_APP_ID: Remind's app id at Silicon Accounts
+  REMIND_PROOF_ISSUERS: Apps that may read for an account, as scope=app pairs
+  REMIND_ENCRYPTION_CURRENT_VERSION: Which key of the keyring encrypts new values
+  REMIND_DATABASE_MAX_CONNECTIONS: Connections of one copy to the main database, 5 by default
+  REMIND_LOG_FILTER: How much is logged
+  REMIND_WORKER_OPERATIONAL_BIND_ADDR: Always 0.0.0.0:8080 in a pod. Only the worker reads it; without it, it answers on 127.0.0.1:9090
+
+secrets:
+  - REMIND_DATABASE_URL
+  - REMIND_TEST_DATABASE_URL
+  - REMIND_APP_SECRET
+  - REMIND_ACCOUNTS_WEBHOOK_SECRET
+  - REMIND_ENCRYPTION_KEYRING
+  - REMIND_POSTMARK_SERVER_TOKEN
+
+# Only the migrate command gets these.
+migrate_secrets: [REMIND_MIGRATOR_DATABASE_URL, REMIND_TEST_MIGRATOR_DATABASE_URL]
+
+# Without the test database there are no test environments, without the token no bug reports.
+optional:
+  - SILICON_ACCOUNTS_BACKEND_URL
+  - SILICON_TING_BACKEND_URL
+  - SILICON_REMIND_BACKEND_URL
+  - SILICON_REMIND_DOCS_URL
+  - REMIND_APP_ID
+  - REMIND_PROOF_ISSUERS
+  - REMIND_DATABASE_MAX_CONNECTIONS
+  - REMIND_LOG_FILTER
+  - REMIND_TEST_DATABASE_URL
+  - REMIND_POSTMARK_SERVER_TOKEN
+
+# With a wrong token the mail service refuses the bug reports, so nobody gets a mail. Only the closed
+# network of a practice copy stops reminders to Ting and webhooks (deploy/pods/README.md).
+practice_stand_ins: [REMIND_POSTMARK_SERVER_TOKEN]
+
+calls: [accounts, ting]
+size: { cpu: 100m, memory: 96Mi, memory_limit: 256Mi }
+scale: { min: 1, max: 6, cpu_percent: 70 }
+
+workers:
+  # Sends the reminders. After a crash, what is due waits until the next one runs, and nothing is lost.
+  - name: worker
+    command: ["/remind-worker"]
+    size: { cpu: 50m, memory: 32Mi, memory_limit: 128Mi }
+    scale: { min: 1, max: 3, cpu_percent: 70 }
+    health: true
+
+live_connections: false
+jobs: []
+max_request_mb: 1
+max_request_seconds: 15
+stop_seconds: 30
+data_today: rds

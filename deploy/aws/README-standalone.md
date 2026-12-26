@@ -3,7 +3,8 @@
 **Do not release with this guide.** It describes the EC2 host that ran Remind until 2026-12-25, when its instance was
 terminated. Remind now runs on another server, described in [live/README.md](live/README.md). `deploy-standalone.sh`,
 `deploy-web.py` and `install-web.sh` were written for the old host, which ran Remind in Docker containers; the current
-server does not use Docker. The list of settings under [Runtime secret](#runtime-secret) is still a useful reference.
+server does not use Docker. The list of settings under [Runtime secret](#runtime-secret) is still a useful reference, but these files keep the
+address settings of that time, which Remind no longer reads: [.env.example](../../.env.example) has today's names.
 
 ## Accounts deployment on this host
 
@@ -74,7 +75,7 @@ Build the ARM64 image, then wrap it with [Dockerfile.runtime](Dockerfile.runtime
 the AWS RDS CA bundle that the production database URLs need; the base image alone cannot connect to RDS.
 
 ```bash
-docker build --platform linux/arm64 -t silicon-remind:release .
+docker build --platform linux/arm64 --target runtime --build-arg DEBIAN=bookworm -t silicon-remind:release .
 docker build --platform linux/arm64 -f deploy/aws/Dockerfile.runtime \
   --build-arg BACKEND_IMAGE=silicon-remind:release \
   -t <ecr-repository>:<release-tag> .

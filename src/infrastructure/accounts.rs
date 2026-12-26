@@ -1,14 +1,27 @@
 //! Silicon Accounts through the official `silicon-accounts-client`.
 //!
+//! Every call goes to the Silicon Accounts backend. The client reads the issuer (`iss`), which
+//! is only a name to compare, from that backend's own discovery document.
+//!
 //! Access tokens are verified locally against a cached JWKS (refetched, at most
 //! every 30 seconds, when a token names an unknown key). Introspection, User
 //! verification proofs, account lookups and user base reads go to Silicon
 //! Accounts with Remind's app credentials. Only proofs are cached
 //! briefly, and lookups and user base reads stay inside Remind's own budget,
 //! below the 600 a minute Silicon Accounts allows per app.
+//!
+//! The budgets count for all copies of Remind together ([`SharedLimits`]). What stays in one
+//! copy's memory needs no sharing:
+//!
+//! - the public keys: a copy of what Silicon Accounts publishes;
+//! - a proof that was just valid: reused for 30 seconds from this copy's own check, so another
+//!   copy never keeps an ended proof longer than one copy does. Removed access is found in the
+//!   database on every request, and access tokens are asked about on every request;
+//! - "this failed a moment ago": only keeps a copy from asking again at once. At worst every
+//!   copy asks once, and each question is counted in the shared budget.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -21,6 +34,7 @@ use silicon_accounts_client::{
 };
 use tokio::sync::{Mutex, RwLock};
 
+use super::limits::SharedLimits;
 use crate::config::AccountsSettings;
 
 /// A JWKS older than this is fetched again before the next verification.
@@ -30,7 +44,11 @@ const JWKS_REFETCH_INTERVAL: Duration = Duration::from_secs(30);
 /// Proof verifications are reused for at most this long, and never past expiry.
 const PROOF_TTL: Duration = Duration::from_secs(30);
 /// Lookups Remind allows itself per minute (Silicon Accounts allows 600).
-const LOOKUP_BUDGET_PER_MINUTE: usize = 500;
+const LOOKUP_BUDGET_PER_MINUTE: u32 = 500;
+/// Proof verifications Remind allows itself per minute.
+const PROOF_BUDGET_PER_MINUTE: u32 = 200;
+/// Directory lookups one caller may cause per minute.
+const CALLER_LOOKUPS_PER_MINUTE: u32 = 30;
 /// A failed lookup of one account is not repeated sooner than this.
 const LOOKUP_FAILURE_BACKOFF: Duration = Duration::from_secs(60);
 /// Upper bound on every in-memory cache.
@@ -53,6 +71,9 @@ pub enum AccountsError {
     /// Remind's lookup budget for this minute is spent.
     #[error("the Silicon Accounts lookup budget for this minute is spent")]
     RateLimited,
+    /// The budget could not be counted, so nothing was asked.
+    #[error("the Silicon Accounts lookup budget could not be counted")]
+    Uncounted(#[from] sqlx::Error),
 }
 
 /// Cheap-to-clone handle on Silicon Accounts for one app (Remind).
@@ -66,7 +87,7 @@ impl std::fmt::Debug for AccountsGateway {
         formatter
             .debug_struct("AccountsGateway")
             .field("app_id", &self.inner.app_id)
-            .field("issuer", &self.inner.issuer)
+            .field("backend", &self.inner.backend)
             .finish_non_exhaustive()
     }
 }
@@ -75,27 +96,31 @@ struct Inner {
     client: AccountsClient,
     app_id: String,
     app_secret: SecretString,
-    issuer: String,
-    verify: VerifyOptions,
-    jwks: RwLock<Option<CachedJwks>>,
+    /// The backend's origin, without a trailing slash.
+    backend: String,
+    trust: RwLock<Option<CachedTrust>>,
     jwks_fetch: Mutex<Option<Instant>>,
     proofs: Mutex<ProofCache>,
     lookups: Mutex<LookupState>,
-    proof_budget: Mutex<VecDeque<Instant>>,
-    caller_budgets: Mutex<HashMap<String, VecDeque<Instant>>>,
+    limits: SharedLimits,
 }
 
 /// Proof verifications by token digest, with the instant they stop being reused.
 type ProofCache = HashMap<[u8; 32], (Option<Arc<ValidProof>>, Instant)>;
 
-struct CachedJwks {
-    jwks: Arc<Jwks>,
+/// What an access token must match: signed by one of these keys, from their issuer, for Remind.
+struct Trust {
+    jwks: Jwks,
+    verify: VerifyOptions,
+}
+
+struct CachedTrust {
+    trust: Arc<Trust>,
     fetched_at: Instant,
 }
 
 #[derive(Default)]
 struct LookupState {
-    window: VecDeque<Instant>,
     failures: HashMap<String, Instant>,
     missing: HashMap<String, Instant>,
 }
@@ -106,31 +131,31 @@ impl AccountsGateway {
     /// # Errors
     ///
     /// Returns an error when the HTTP client cannot be built for the configured origin.
-    pub fn new(settings: &AccountsSettings) -> anyhow::Result<Self> {
+    pub fn new(settings: &AccountsSettings, limits: SharedLimits) -> anyhow::Result<Self> {
+        let backend = settings
+            .backend_url
+            .as_str()
+            .trim_end_matches('/')
+            .to_owned();
         let client = AccountsClient::builder()
-            .base_url(settings.api_url.as_str().trim_end_matches('/'))
+            .base_url(&backend)
             .timeout(settings.request_timeout)
             .connect_timeout(settings.request_timeout)
             .user_agent(concat!("silicon-remind/", env!("CARGO_PKG_VERSION")))
             .max_retries(1)
             .build()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let issuer = settings.url.as_str().trim_end_matches('/').to_owned();
-        let mut verify = VerifyOptions::for_app(&settings.app_id).with_issuer(issuer.clone());
-        verify.leeway_seconds = 0;
         Ok(Self {
             inner: Arc::new(Inner {
                 client,
                 app_id: settings.app_id.clone(),
                 app_secret: settings.app_secret.clone(),
-                verify,
-                issuer,
-                jwks: RwLock::new(None),
+                backend,
+                trust: RwLock::new(None),
                 jwks_fetch: Mutex::new(None),
                 proofs: Mutex::new(HashMap::new()),
                 lookups: Mutex::new(LookupState::default()),
-                proof_budget: Mutex::new(VecDeque::new()),
-                caller_budgets: Mutex::new(HashMap::new()),
+                limits,
             }),
         })
     }
@@ -141,14 +166,8 @@ impl AccountsGateway {
         &self.inner.app_id
     }
 
-    /// The issuer access tokens must carry (the public Silicon Accounts origin).
-    #[must_use]
-    pub fn issuer(&self) -> &str {
-        &self.inner.issuer
-    }
-
     /// Verifies an access token locally: `EdDSA` signature by a published key,
-    /// `exp`/`nbf`, `aud` = Remind's app id and `iss` = the configured origin. The token
+    /// `exp`/`nbf`, `aud` = Remind's app id and `iss` = the issuer Remind trusts. The token
     /// must name its sign-in (`fid`) and membership (`mid`), which an OIDC ID token does not.
     ///
     /// # Errors
@@ -156,15 +175,15 @@ impl AccountsGateway {
     /// Returns [`AccountsError::Rejected`] with a precise reason for an invalid
     /// token, or [`AccountsError::Unavailable`] when no JWKS could be fetched.
     pub async fn verify_access_token(&self, token: &str) -> Result<Claims, AccountsError> {
-        let jwks = self.jwks(false).await?;
-        match silicon_accounts_client::verify_access_token(&jwks, token, &self.inner.verify) {
+        let trust = self.trust(false).await?;
+        match silicon_accounts_client::verify_access_token(&trust.jwks, token, &trust.verify) {
             Ok(claims) => Ok(claims),
             Err(ClientError::Token(TokenError::UnknownKey { .. })) => {
-                let refreshed = self.jwks(true).await?;
-                silicon_accounts_client::verify_access_token(&refreshed, token, &self.inner.verify)
-                    .map_err(|error| self.rejected(&error))
+                let trust = self.trust(true).await?;
+                silicon_accounts_client::verify_access_token(&trust.jwks, token, &trust.verify)
+                    .map_err(|error| self.rejected(&error, &trust.jwks))
             }
-            Err(error) => Err(self.rejected(&error)),
+            Err(error) => Err(self.rejected(&error, &trust.jwks)),
         }
     }
 
@@ -207,7 +226,7 @@ impl AccountsGateway {
         {
             return Ok(proof.clone());
         }
-        admit_window(&mut *self.inner.proof_budget.lock().await, 200)?;
+        self.count("proofs", PROOF_BUDGET_PER_MINUTE).await?;
         let app = self
             .inner
             .client
@@ -323,44 +342,35 @@ impl AccountsGateway {
     /// # Errors
     /// Returns rate-limited after 30 resolutions per caller per minute.
     pub async fn admit_caller_lookup(&self, uuid: &str) -> Result<(), AccountsError> {
-        let mut budgets = self.inner.caller_budgets.lock().await;
-        budgets.retain(|_, window| {
-            window
-                .back()
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
-        });
-        if budgets.len() >= MAX_CACHE_ENTRIES && !budgets.contains_key(uuid) {
-            return Err(AccountsError::RateLimited);
+        self.count(&format!("caller:{uuid}"), CALLER_LOOKUPS_PER_MINUTE)
+            .await
+    }
+
+    async fn count(&self, bucket: &str, limit: u32) -> Result<(), AccountsError> {
+        if self.inner.limits.admit(bucket, limit).await? {
+            Ok(())
+        } else {
+            Err(AccountsError::RateLimited)
         }
-        admit_window(budgets.entry(uuid.to_owned()).or_default(), 30)
     }
 
     /// Admits one read under Remind's per-minute budget, unless the same read
     /// failed less than a minute ago.
     async fn admit(&self, key: &str) -> Result<(), AccountsError> {
-        let mut state = self.inner.lookups.lock().await;
-        let now = Instant::now();
-        if state
+        let failed_recently = self
+            .inner
+            .lookups
+            .lock()
+            .await
             .failures
             .get(key)
-            .is_some_and(|failed_at| now.duration_since(*failed_at) < LOOKUP_FAILURE_BACKOFF)
-        {
+            .is_some_and(|failed_at| failed_at.elapsed() < LOOKUP_FAILURE_BACKOFF);
+        if failed_recently {
             return Err(AccountsError::Unavailable(format!(
                 "the last read of {key} failed less than a minute ago"
             )));
         }
-        while state
-            .window
-            .front()
-            .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(60))
-        {
-            state.window.pop_front();
-        }
-        if state.window.len() >= LOOKUP_BUDGET_PER_MINUTE {
-            return Err(AccountsError::RateLimited);
-        }
-        state.window.push_back(now);
-        Ok(())
+        self.count("lookups", LOOKUP_BUDGET_PER_MINUTE).await
     }
 
     async fn failed(&self, key: String, error: &ClientError) -> AccountsError {
@@ -372,51 +382,62 @@ impl AccountsGateway {
         unavailable(error)
     }
 
-    /// The cached JWKS. `unknown_key` forces a refetch, at most once every 30
+    /// The keys, fresh from the backend, with the issuer they belong to.
+    async fn fetch_trust(&self) -> Result<Trust, AccountsError> {
+        let jwks = self.inner.client.jwks().await;
+        let mut verify = VerifyOptions::for_app(&self.inner.app_id);
+        verify.leeway_seconds = 0;
+        Ok(Trust {
+            jwks: jwks.map_err(|error| unavailable(&error))?,
+            verify,
+        })
+    }
+
+    /// The cached keys and issuer. `unknown_key` forces a refetch, at most once every 30
     /// seconds (the cold fetch and hourly refreshes do not count), so a flood of
     /// tokens with made-up key ids cannot hammer Silicon Accounts.
-    async fn jwks(&self, unknown_key: bool) -> Result<Arc<Jwks>, AccountsError> {
+    async fn trust(&self, unknown_key: bool) -> Result<Arc<Trust>, AccountsError> {
         if !unknown_key
-            && let Some(cached) = self.inner.jwks.read().await.as_ref()
+            && let Some(cached) = self.inner.trust.read().await.as_ref()
             && cached.fetched_at.elapsed() < JWKS_MAX_AGE
         {
-            return Ok(cached.jwks.clone());
+            return Ok(cached.trust.clone());
         }
         let mut last_forced = self.inner.jwks_fetch.lock().await;
-        if let Some(cached) = self.inner.jwks.read().await.as_ref() {
+        if let Some(cached) = self.inner.trust.read().await.as_ref() {
             let forced_recently =
                 last_forced.is_some_and(|at| at.elapsed() < JWKS_REFETCH_INTERVAL);
             let fresh = cached.fetched_at.elapsed() < JWKS_MAX_AGE;
             if (unknown_key && forced_recently) || (!unknown_key && fresh) {
-                return Ok(cached.jwks.clone());
+                return Ok(cached.trust.clone());
             }
         }
         if unknown_key {
             *last_forced = Some(Instant::now());
         }
-        match self.inner.client.jwks().await {
-            Ok(jwks) => {
-                let jwks = Arc::new(jwks);
-                *self.inner.jwks.write().await = Some(CachedJwks {
-                    jwks: jwks.clone(),
+        match self.fetch_trust().await {
+            Ok(trust) => {
+                let trust = Arc::new(trust);
+                *self.inner.trust.write().await = Some(CachedTrust {
+                    trust: trust.clone(),
                     fetched_at: Instant::now(),
                 });
-                Ok(jwks)
+                Ok(trust)
             }
             Err(error) => {
-                if let Some(cached) = self.inner.jwks.read().await.as_ref() {
+                if let Some(cached) = self.inner.trust.read().await.as_ref() {
                     tracing::warn!(
-                        error.code = error.code(),
+                        %error,
                         "Silicon Accounts JWKS refresh failed; keeping the keys already fetched"
                     );
-                    return Ok(cached.jwks.clone());
+                    return Ok(cached.trust.clone());
                 }
-                Err(unavailable(&error))
+                Err(error)
             }
         }
     }
 
-    fn rejected(&self, error: &ClientError) -> AccountsError {
+    fn rejected(&self, error: &ClientError, jwks: &Jwks) -> AccountsError {
         let ClientError::Token(token) = error else {
             return AccountsError::Rejected {
                 code: "token_invalid",
@@ -435,7 +456,7 @@ impl AccountsGateway {
             ),
             TokenError::WrongIssuer { .. } => format!(
                 "The access token was not issued by {}, the Silicon Accounts instance Remind trusts.",
-                self.inner.issuer
+                jwks.issuer.as_deref().unwrap_or("this issuer")
             ),
             other => other.message(),
         };
@@ -448,21 +469,6 @@ impl AccountsGateway {
 
 fn unavailable(error: &ClientError) -> AccountsError {
     AccountsError::Unavailable(format!("{} ({})", error.message(), error.code()))
-}
-
-fn admit_window(window: &mut VecDeque<Instant>, limit: usize) -> Result<(), AccountsError> {
-    let now = Instant::now();
-    while window
-        .front()
-        .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(60))
-    {
-        window.pop_front();
-    }
-    if window.len() >= limit {
-        return Err(AccountsError::RateLimited);
-    }
-    window.push_back(now);
-    Ok(())
 }
 
 fn digest(token: &str) -> [u8; 32] {
@@ -494,14 +500,21 @@ mod budget_tests {
             matchers::{method, path},
         };
         let server = MockServer::start().await;
-        let settings =
-            crate::config::Settings::for_tests(&server.uri(), "postgres://localhost/test")?;
-        let gateway = AccountsGateway::new(&settings.accounts)?;
+        let database = crate::test_support::TestPostgres::start().await?;
+        let pool = database.pool(2).await?;
+        crate::infrastructure::postgres::migrate(&pool).await?;
+        let settings = crate::test_support::accounts_settings(&server.uri())?;
+        let gateway = AccountsGateway::new(&settings, SharedLimits::new(pool.clone()))?;
         for _ in 0..30 {
             gateway.admit_caller_lookup("Ada").await?;
         }
         assert!(matches!(
             gateway.admit_caller_lookup("Ada").await,
+            Err(AccountsError::RateLimited)
+        ));
+        let other_copy = AccountsGateway::new(&settings, SharedLimits::new(pool))?;
+        assert!(matches!(
+            other_copy.admit_caller_lookup("Ada").await,
             Err(AccountsError::RateLimited)
         ));
         gateway.admit_caller_lookup("Ian").await?;
@@ -516,26 +529,6 @@ mod budget_tests {
         assert!(gateway.lookup_by_id("si:missing").await?.is_none());
         assert!(gateway.lookup_by_id("si:missing").await?.is_none());
         server.verify().await;
-        Ok(())
-    }
-    #[test]
-    fn windows_reject_at_the_limit_and_recover_after_expiry() -> anyhow::Result<()> {
-        let mut window = VecDeque::new();
-        for _ in 0..200 {
-            admit_window(&mut window, 200)?;
-        }
-        assert!(matches!(
-            admit_window(&mut window, 200),
-            Err(AccountsError::RateLimited)
-        ));
-        window.clear();
-        window.push_back(
-            Instant::now()
-                .checked_sub(Duration::from_secs(61))
-                .ok_or_else(|| anyhow::anyhow!("clock too young"))?,
-        );
-        assert!(admit_window(&mut window, 200).is_ok());
-        assert_eq!(window.len(), 1);
         Ok(())
     }
 }

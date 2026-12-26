@@ -11,7 +11,7 @@ use crate::domain::ARCHIVE_RETENTION_DAYS;
 
 use super::{
     EXECUTION_COLUMNS, EXECUTION_RETURNING_COLUMNS, OWNER_IS_LIVE, PostgresRepository,
-    SCHEDULE_COLUMNS, append_audit, lease_deadline, validate_failure_reason, validate_worker_id,
+    SCHEDULE_COLUMNS, append_audit, milliseconds, validate_failure_reason, validate_worker_id,
     validate_worker_limit,
 };
 use crate::infrastructure::postgres::{
@@ -19,15 +19,49 @@ use crate::infrastructure::postgres::{
     models::{ActorType, AuditContext, DueMaterialization, ExecutionRow, ScheduleRow},
 };
 
+/// A claim that was still this worker's, and now lasts one full lease longer.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct RenewedLease {
+    /// The database's time of this check. Attempts are signed with it.
+    pub now: DateTime<Utc>,
+    /// What this webhook already answered for the occurrence (`accepted` or `rejected`).
+    pub answered: Option<String>,
+}
+
+/// One webhook's final answer for one occurrence.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct WebhookAnswer {
+    /// The webhook.
+    pub destination_id: Uuid,
+    /// `accepted` or `rejected`.
+    pub status: String,
+    /// Why it was rejected.
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct MaterializationGeneration {
     scheduled_for: DateTime<Utc>,
     schedule_version: i64,
     schedule_kind: &'static str,
+    last_of_recurring: bool,
 }
 
 impl PostgresRepository {
-    /// Locks a bounded batch of due schedules whose owner may receive reminders.
+    /// The database's time. Copies on different machines agree on it, unlike on their own clocks.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error.
+    pub async fn now(&self) -> Result<DateTime<Utc>, RepositoryError> {
+        sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(RepositoryError::from)
+    }
+
+    /// Locks a bounded batch of due schedules whose owner may receive reminders, without the
+    /// ones in `left_out`.
     ///
     /// The caller computes each recurring schedule's next occurrence, calls
     /// [`Self::materialize_locked_occurrence`] for every row, then commits the
@@ -41,12 +75,14 @@ impl PostgresRepository {
         transaction: &mut Transaction<'_, Postgres>,
         now: DateTime<Utc>,
         limit: u32,
+        left_out: &[Uuid],
     ) -> Result<Vec<ScheduleRow>, RepositoryError> {
         validate_worker_limit(limit)?;
         let sql = format!(
             "SELECT {SCHEDULE_COLUMNS} FROM schedules s \
              WHERE s.status = 'active' AND s.deleted_at IS NULL \
                AND s.next_run_at IS NOT NULL AND s.next_run_at <= $1 \
+               AND s.id <> ALL($3) \
                AND {OWNER_IS_LIVE} \
              ORDER BY s.next_run_at, s.id \
              FOR UPDATE OF s SKIP LOCKED \
@@ -55,6 +91,7 @@ impl PostgresRepository {
         sqlx::query_as::<_, ScheduleRow>(AssertSqlSafe(sql))
             .bind(now)
             .bind(i64::from(limit))
+            .bind(left_out)
             .fetch_all(&mut **transaction)
             .await
             .map_err(RepositoryError::from)
@@ -64,7 +101,11 @@ impl PostgresRepository {
     /// [`Self::lock_due_schedules`] and advances the schedule atomically.
     ///
     /// For recurring schedules `next_run_at` must be the first occurrence
-    /// strictly after `worker_now`; for one-time schedules it must be `None`.
+    /// strictly after `worker_now`, or `None` when there is none: then the schedule is paused. For
+    /// one-time schedules it must be `None`.
+    ///
+    /// An occurrence that exists already is not created again. That happens when its schedule was
+    /// edited in the same moment in which it came due.
     ///
     /// # Errors
     ///
@@ -117,16 +158,11 @@ impl PostgresRepository {
                 .await?
                 .ok_or(RepositoryError::InvalidState)?
         };
-        if execution.schedule_version != generation.schedule_version
-            || execution.schedule_kind != generation.schedule_kind
-        {
-            return Err(RepositoryError::InvalidState);
-        }
-
         let advanced_version = sqlx::query_scalar::<_, i64>(
             "UPDATE schedules SET \
                  next_run_at = $1, \
-                 status = CASE WHEN schedule_kind = 'one_time' THEN 'completed' ELSE status END, \
+                 status = CASE WHEN schedule_kind = 'one_time' THEN 'completed' \
+                               WHEN $1::timestamptz IS NULL THEN 'paused' ELSE status END, \
                  completed_at = CASE WHEN schedule_kind = 'one_time' THEN $2 \
                                      ELSE completed_at END, \
                  version = version + 1 \
@@ -166,34 +202,32 @@ impl PostgresRepository {
     /// leases are reclaimable; archived schedules and owners who may no longer
     /// receive reminders are excluded.
     ///
+    /// Here and below, `now` is `None` in the running service: the time then comes from the
+    /// database, so copies whose clocks differ still agree on when a lease ends. Tests pass a time.
+    ///
     /// # Errors
     ///
     /// Returns an input error for invalid worker settings or a database error.
     pub async fn claim_deliveries(
         &self,
         worker_id: &str,
-        now: DateTime<Utc>,
+        now: impl Into<Option<DateTime<Utc>>>,
         lease_duration: Duration,
         limit: u32,
     ) -> Result<Vec<ExecutionRow>, RepositoryError> {
         validate_worker_id(worker_id)?;
         validate_worker_limit(limit)?;
-        let lease_expires_at = lease_deadline(now, lease_duration)?;
-        if lease_expires_at <= now {
-            return Err(RepositoryError::InvalidInput(
-                "delivery lease duration must be positive",
-            ));
-        }
+        let lease = milliseconds(lease_duration)?;
         let mut transaction = self.pool.begin().await?;
         let sql = format!(
             "WITH candidates AS (\
                  SELECT e.id FROM executions e \
                  JOIN schedules s ON s.id = e.schedule_id \
                  WHERE e.status IN ('pending', 'retrying') \
-                   AND e.next_attempt_at <= $1 \
-                   AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= $1) \
+                   AND e.next_attempt_at <= COALESCE($1, statement_timestamp()) \
+                   AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= COALESCE($1, statement_timestamp())) \
                    AND s.deleted_at IS NULL \
-                   AND (s.purge_after IS NULL OR s.purge_after > $1) \
+                   AND (s.purge_after IS NULL OR s.purge_after > COALESCE($1, statement_timestamp())) \
                    AND {OWNER_IS_LIVE} \
                  ORDER BY e.next_attempt_at, e.id \
                  FOR UPDATE OF e SKIP LOCKED \
@@ -204,15 +238,16 @@ impl PostgresRepository {
                  ting_status = CASE WHEN e.ting_status = 'untracked' THEN 'pending' ELSE e.ting_status END, \
                  webhook_status = CASE WHEN e.webhook_status = 'untracked' THEN 'pending' ELSE e.webhook_status END, \
                  attempt_count = e.attempt_count + 1, \
-                 attempted_at = $1, lease_owner = $3, lease_expires_at = $4 \
+                 attempted_at = COALESCE($1, statement_timestamp()), lease_owner = $3, \
+                 lease_expires_at = COALESCE($1, statement_timestamp()) + $4 * interval '1 millisecond' \
              FROM candidates c WHERE e.id = c.id \
              RETURNING {EXECUTION_COLUMNS}"
         );
         let rows = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
-            .bind(now)
+            .bind(now.into())
             .bind(i64::from(limit))
             .bind(worker_id)
-            .bind(lease_expires_at)
+            .bind(lease)
             .fetch_all(&mut *transaction)
             .await?;
         let audit = system_audit(worker_id);
@@ -235,37 +270,143 @@ impl PostgresRepository {
         Ok(rows)
     }
 
-    /// Revalidates a claimed delivery immediately before outbound I/O: the lease
-    /// must still be this worker's, and the schedule, its owner and its
-    /// retention window must all still be live.
+    /// Checks a claim right before one single send and, in the same statement, makes it last
+    /// one full lease from now. `None` means nothing may be sent: another worker has the
+    /// claim, or the schedule, its owner or its retention window ended meanwhile.
     ///
     /// # Errors
     ///
     /// Returns an input error for an invalid worker id or a database error.
-    pub async fn delivery_lease_is_live(
+    pub async fn renew_delivery_lease(
         &self,
         execution_id: Uuid,
         worker_id: &str,
-        now: DateTime<Utc>,
-    ) -> Result<bool, RepositoryError> {
+        now: impl Into<Option<DateTime<Utc>>>,
+        lease_duration: Duration,
+        destination_id: Option<Uuid>,
+    ) -> Result<Option<RenewedLease>, RepositoryError> {
         validate_worker_id(worker_id)?;
         let sql = format!(
-            "SELECT EXISTS (\
-                 SELECT 1 FROM executions e JOIN schedules s ON s.id = e.schedule_id \
-                 WHERE e.id = $1 AND e.status IN ('pending', 'retrying') \
-                   AND e.lease_owner = $2 AND e.lease_expires_at > $3 \
-                   AND s.deleted_at IS NULL \
-                   AND (s.purge_after IS NULL OR s.purge_after > $3) \
-                   AND {OWNER_IS_LIVE}\
-             )"
+            "UPDATE executions e SET \
+                 lease_expires_at = COALESCE($3, statement_timestamp()) + $4 * interval '1 millisecond' \
+             FROM schedules s \
+             WHERE e.id = $1 AND s.id = e.schedule_id AND e.status IN ('pending', 'retrying') \
+               AND e.lease_owner = $2 AND e.lease_expires_at > COALESCE($3, statement_timestamp()) \
+               AND s.deleted_at IS NULL \
+               AND (s.purge_after IS NULL OR s.purge_after > COALESCE($3, statement_timestamp())) \
+               AND {OWNER_IS_LIVE} \
+             RETURNING COALESCE($3, clock_timestamp()) AS now, \
+                 (SELECT w.status FROM execution_webhook_deliveries w \
+                  WHERE w.execution_id = e.id AND w.destination_id = $5) AS answered"
         );
-        sqlx::query_scalar::<_, bool>(AssertSqlSafe(sql))
+        sqlx::query_as::<_, RenewedLease>(AssertSqlSafe(sql))
             .bind(execution_id)
             .bind(worker_id)
-            .bind(now)
-            .fetch_one(&self.pool)
+            .bind(now.into())
+            .bind(milliseconds(lease_duration)?)
+            .bind(destination_id)
+            .fetch_optional(&self.pool)
             .await
             .map_err(RepositoryError::from)
+    }
+
+    /// The webhooks that already gave a final answer for this occurrence.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error.
+    pub async fn webhook_answers(
+        &self,
+        execution_id: Uuid,
+    ) -> Result<Vec<WebhookAnswer>, RepositoryError> {
+        sqlx::query_as(
+            "SELECT destination_id, status, reason FROM execution_webhook_deliveries \
+             WHERE execution_id = $1 ORDER BY answered_at, destination_id",
+        )
+        .bind(execution_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(RepositoryError::from)
+    }
+
+    /// Saves one webhook's final answer the moment it is known. It does not ask who has the
+    /// claim: the answer is a fact, and whoever tries again next must know it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error for an unbounded reason or a database error.
+    pub async fn record_webhook_answer(
+        &self,
+        execution_id: Uuid,
+        destination_id: Uuid,
+        rejected: Option<&str>,
+    ) -> Result<(), RepositoryError> {
+        validate_failure_reason(rejected.unwrap_or_default())?;
+        sqlx::query(
+            "INSERT INTO execution_webhook_deliveries (execution_id, destination_id, status, reason) \
+             SELECT id, $2, $3, $4 FROM executions WHERE id = $1 \
+             ON CONFLICT (execution_id, destination_id) DO UPDATE \
+                 SET status = EXCLUDED.status, reason = EXCLUDED.reason, \
+                     answered_at = EXCLUDED.answered_at \
+                 WHERE execution_webhook_deliveries.status = 'rejected'",
+        )
+        .bind(execution_id)
+        .bind(destination_id)
+        .bind(if rejected.is_some() { "rejected" } else { "accepted" })
+        .bind(rejected)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Saves Ting's answer the moment it is known, also without asking who has the claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error.
+    pub async fn record_ting_answer(
+        &self,
+        execution_id: Uuid,
+        status: &str,
+    ) -> Result<(), RepositoryError> {
+        sqlx::query(
+            "UPDATE executions SET ting_status = $2 WHERE id = $1 AND ting_status = 'pending'",
+        )
+        .bind(execution_id)
+        .bind(status)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Gives a claim back at once, for another copy to take. A stopping worker uses this for
+    /// what it has not sent; the try that did not finish is not counted.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error for an invalid worker id or a database error.
+    pub async fn release_delivery(
+        &self,
+        execution_id: Uuid,
+        worker_id: &str,
+        now: impl Into<Option<DateTime<Utc>>>,
+    ) -> Result<bool, RepositoryError> {
+        validate_worker_id(worker_id)?;
+        let result = sqlx::query(
+            "UPDATE executions SET \
+                 status = CASE WHEN attempt_count <= 1 THEN 'pending' ELSE 'retrying' END, \
+                 attempted_at = CASE WHEN attempt_count <= 1 THEN NULL ELSE attempted_at END, \
+                 attempt_count = GREATEST(attempt_count - 1, 0), \
+                 next_attempt_at = COALESCE($3, statement_timestamp()), \
+                 lease_owner = NULL, lease_expires_at = NULL \
+             WHERE id = $1 AND lease_owner = $2 AND status IN ('pending', 'retrying')",
+        )
+        .bind(execution_id)
+        .bind(worker_id)
+        .bind(now.into())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
     }
 
     /// The owner storage key of the schedule behind an execution.
@@ -292,10 +433,10 @@ impl PostgresRepository {
         worker: &str,
         ting: &str,
         hooks: &str,
-        now: DateTime<Utc>,
+        now: impl Into<Option<DateTime<Utc>>>,
     ) -> Result<(), RepositoryError> {
-        let result = sqlx::query("UPDATE executions SET ting_status=$3, webhook_status=$4 WHERE id=$1 AND lease_owner=$2 AND lease_expires_at>$5 AND status IN ('pending','retrying')")
-            .bind(execution_id).bind(worker).bind(ting).bind(hooks).bind(now).execute(&self.pool).await?;
+        let result = sqlx::query("UPDATE executions SET ting_status=$3, webhook_status=$4 WHERE id=$1 AND lease_owner=$2 AND lease_expires_at>COALESCE($5, statement_timestamp()) AND status IN ('pending','retrying')")
+            .bind(execution_id).bind(worker).bind(ting).bind(hooks).bind(now.into()).execute(&self.pool).await?;
         if result.rows_affected() != 1 {
             return Err(RepositoryError::LeaseLost);
         }
@@ -314,20 +455,21 @@ impl PostgresRepository {
         execution_id: Uuid,
         worker_id: &str,
         hook_event_id: Option<Uuid>,
-        accepted_at: DateTime<Utc>,
+        accepted_at: impl Into<Option<DateTime<Utc>>>,
     ) -> Result<ExecutionRow, RepositoryError> {
         validate_worker_id(worker_id)?;
+        let accepted_at = accepted_at.into();
         let mut transaction = self.pool.begin().await?;
         lock_live_delivery_schedule(&mut transaction, execution_id, accepted_at).await?;
         let sql = format!(
             "UPDATE executions e SET \
-                 status = 'delivered', delivered_at = $1, hook_event_id = $2, \
+                 status = 'delivered', delivered_at = COALESCE($1, statement_timestamp()), hook_event_id = $2, \
                  next_attempt_at = NULL, failure_reason = NULL, \
                  lease_owner = NULL, lease_expires_at = NULL \
              WHERE e.id = $3 AND e.status IN ('pending', 'retrying') \
-               AND e.lease_owner = $4 AND e.lease_expires_at > $1 \
+               AND e.lease_owner = $4 AND e.lease_expires_at > COALESCE($1, statement_timestamp()) \
                AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = e.schedule_id \
-                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > $1)) \
+                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > COALESCE($1, statement_timestamp()))) \
              RETURNING {EXECUTION_COLUMNS}"
         );
         let execution = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
@@ -357,37 +499,35 @@ impl PostgresRepository {
     ///
     /// # Errors
     ///
-    /// Returns invalid input for an unbounded reason or a non-future retry time,
+    /// Returns invalid input for an unbounded reason or a zero wait,
     /// lease lost for a stale owner, or a database error.
     pub async fn mark_delivery_retrying(
         &self,
         execution_id: Uuid,
         worker_id: &str,
-        failed_at: DateTime<Utc>,
-        next_attempt_at: DateTime<Utc>,
+        failed_at: impl Into<Option<DateTime<Utc>>>,
+        retry_after: Duration,
         failure_reason: &str,
     ) -> Result<ExecutionRow, RepositoryError> {
         validate_worker_id(worker_id)?;
         validate_failure_reason(failure_reason)?;
-        if next_attempt_at <= failed_at {
-            return Err(RepositoryError::InvalidInput(
-                "retry time must be after the failed attempt",
-            ));
-        }
+        let retry_after = milliseconds(retry_after)?;
+        let failed_at = failed_at.into();
         let mut transaction = self.pool.begin().await?;
         lock_live_delivery_schedule(&mut transaction, execution_id, failed_at).await?;
         let sql = format!(
             "UPDATE executions e SET \
-                 status = 'retrying', next_attempt_at = $1, failure_reason = $2, \
+                 status = 'retrying', failure_reason = $2, \
+                 next_attempt_at = COALESCE($5, statement_timestamp()) + $1 * interval '1 millisecond', \
                  lease_owner = NULL, lease_expires_at = NULL \
              WHERE e.id = $3 AND e.status IN ('pending', 'retrying') \
-               AND e.lease_owner = $4 AND e.lease_expires_at > $5 \
+               AND e.lease_owner = $4 AND e.lease_expires_at > COALESCE($5, statement_timestamp()) \
                AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = e.schedule_id \
-                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > $5)) \
+                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > COALESCE($5, statement_timestamp()))) \
              RETURNING {EXECUTION_COLUMNS}"
         );
         let execution = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
-            .bind(next_attempt_at)
+            .bind(retry_after)
             .bind(failure_reason)
             .bind(execution_id)
             .bind(worker_id)
@@ -402,7 +542,7 @@ impl PostgresRepository {
             "execution.delivery_retry_scheduled",
             json!({
                 "attempt_count": execution.attempt_count,
-                "next_attempt_at": next_attempt_at,
+                "next_attempt_at": execution.next_attempt_at,
             }),
         )
         .await?;
@@ -420,11 +560,12 @@ impl PostgresRepository {
         &self,
         execution_id: Uuid,
         worker_id: &str,
-        failed_at: DateTime<Utc>,
+        failed_at: impl Into<Option<DateTime<Utc>>>,
         failure_reason: &str,
     ) -> Result<ExecutionRow, RepositoryError> {
         validate_worker_id(worker_id)?;
         validate_failure_reason(failure_reason)?;
+        let failed_at = failed_at.into();
         let mut transaction = self.pool.begin().await?;
         lock_live_delivery_schedule(&mut transaction, execution_id, failed_at).await?;
         let sql = format!(
@@ -432,9 +573,9 @@ impl PostgresRepository {
                  status = 'failed', next_attempt_at = NULL, failure_reason = $1, \
                  lease_owner = NULL, lease_expires_at = NULL \
              WHERE e.id = $2 AND e.status IN ('pending', 'retrying') \
-               AND e.lease_owner = $3 AND e.lease_expires_at > $4 \
+               AND e.lease_owner = $3 AND e.lease_expires_at > COALESCE($4, statement_timestamp()) \
                AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = e.schedule_id \
-                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > $4)) \
+                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > COALESCE($4, statement_timestamp()))) \
              RETURNING {EXECUTION_COLUMNS}"
         );
         let execution = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
@@ -494,6 +635,18 @@ async fn append_materialization_audits(
         )
         .await?;
     }
+    if generation.last_of_recurring {
+        append_audit(
+            transaction,
+            schedule.org_id.as_deref(),
+            audit,
+            "schedule.status_changed",
+            "schedule",
+            Some(schedule.id.to_string()),
+            json!({"status": "paused", "reason": "no_next_time", "execution_id": execution.id}),
+        )
+        .await?;
+    }
     if generation.schedule_kind == "one_time" {
         append_audit(
             transaction,
@@ -530,10 +683,7 @@ fn materialization_generation(
     }
     let schedule_kind = match schedule.schedule_kind.as_str() {
         "recurring" => {
-            let next = next_run_at.ok_or(RepositoryError::InvalidInput(
-                "a recurring materialization requires its next occurrence",
-            ))?;
-            if next <= worker_now {
+            if next_run_at.is_some_and(|next| next <= worker_now) {
                 return Err(RepositoryError::InvalidInput(
                     "the next recurring occurrence must be after worker time",
                 ));
@@ -556,18 +706,19 @@ fn materialization_generation(
         scheduled_for,
         schedule_version,
         schedule_kind,
+        last_of_recurring: schedule_kind == "recurring" && next_run_at.is_none(),
     })
 }
 
 async fn lock_live_delivery_schedule(
     transaction: &mut Transaction<'_, Postgres>,
     execution_id: Uuid,
-    now: DateTime<Utc>,
+    now: Option<DateTime<Utc>>,
 ) -> Result<(), RepositoryError> {
     let sql = format!(
         "SELECT s.id FROM schedules s JOIN executions e ON e.schedule_id = s.id \
          WHERE e.id = $1 AND s.deleted_at IS NULL \
-           AND (s.purge_after IS NULL OR s.purge_after > $2) \
+           AND (s.purge_after IS NULL OR s.purge_after > COALESCE($2, statement_timestamp())) \
            AND {OWNER_IS_LIVE} \
          FOR UPDATE OF s"
     );

@@ -1,6 +1,7 @@
 //! The `remind` command tree. Every command says what it is for, how it combines with the
 //! others, and its flags; `remind <command> --help` shows examples.
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use silicon_remind_client::endpoints::{ACCOUNTS_BACKEND, REMIND_BACKEND, REMIND_DOCS};
 use uuid::Uuid;
 
 const TIMEZONE_GUIDANCE: &str = "Timezone is mandatory when creating a reminder. Provide an IANA timezone identifier, for example --timezone Asia/Kolkata or --timezone UTC.";
@@ -60,12 +61,14 @@ As a Carbon:
 
 Run any command inside a test environment with: remind --test <test_id> <command>.";
 
-const AFTER_HELP: &str = "\
+fn after_help() -> String {
+    format!(
+        "\
 Signing in:
-  remind accounts --json      app id and Silicon Accounts origin (no sign-in needed)
+  remind accounts --json      app id and Silicon Accounts address (no sign-in needed)
   remind login                Carbon: prints a code to approve on the account site, then waits
   remind login --slt-stdin    Silicon: takes a token from silicon-accounts login --app remind -q
-  remind login status --json  who is signed in; {\"authenticated\":false} when nobody is
+  remind login status --json  who is signed in; {{\"authenticated\":false}} when nobody is
   remind logout               ends the sign-in at Silicon Accounts and forgets it here
 
 Local state lives in $SILICON_HOME/.remind when SILICON_HOME is set, otherwise ~/.remind
@@ -76,9 +79,11 @@ Exit status: 0 ok, 1 failed, 2 invalid input, 3 not signed in or sign-in refused
 4 not allowed (HTTP 403), 130 interrupted.
 
 Run `remind <command> --help` for that command's flags and examples.
-Manuals: remind docs <topic>, or https://docs.remind.teamofsilicons.com
+Manuals: remind docs <topic>, or {REMIND_DOCS}
 Source: https://github.com/teamofsilicons/silicon-remind
-Rust client: https://crates.io/crates/silicon-remind-client";
+Rust client: https://crates.io/crates/silicon-remind-client"
+    )
+}
 
 const GLOBAL: &str = "Global options";
 
@@ -89,17 +94,15 @@ const GLOBAL: &str = "Global options";
     version,
     about = ABOUT,
     long_about = LONG_ABOUT,
-    after_help = AFTER_HELP,
+    after_help = after_help(),
     subcommand_required = true,
     arg_required_else_help = true
 )]
 pub struct Cli {
-    /// Remind API origin for this command (default: the one saved with `remind config set-url`, else https://api.remind.teamofsilicons.com). Sign-ins are kept per origin.
-    #[arg(long, global = true, env = "REMIND_URL", value_name = "URL", help_heading = GLOBAL)]
-    pub url: Option<String>,
-    /// Silicon Accounts origin to sign in with (default: the one saved with `remind config set-accounts-url`, else https://accounts.teamofsilicons.com).
-    #[arg(long, global = true, env = "ACCOUNTS_URL", value_name = "URL", help_heading = GLOBAL)]
-    pub accounts_url: Option<String>,
+    #[arg(long, global = true, value_name = "URL", help_heading = GLOBAL, help = format!("Remind backend for this command. Otherwise SILICON_REMIND_BACKEND_URL, then `remind config set-remind-backend-url`, then {REMIND_BACKEND}. Sign-ins are kept per backend."))]
+    pub remind_backend_url: Option<String>,
+    #[arg(long, global = true, value_name = "URL", help_heading = GLOBAL, help = format!("Silicon Accounts backend for this command. Otherwise SILICON_ACCOUNTS_BACKEND_URL, then `remind config set-accounts-backend-url`, then {ACCOUNTS_BACKEND}. Each one has its own sign-in."))]
+    pub accounts_backend_url: Option<String>,
     /// Run this command inside a test environment whose key is saved here (remind env key|import <id>).
     #[arg(long, global = true, value_name = "TEST_ID", help_heading = GLOBAL)]
     pub test: Option<Uuid>,
@@ -164,7 +167,7 @@ pub enum LoginCommand {
 pub enum Command {
     /// Show Remind's app id and the Silicon Accounts it signs in with; no sign-in, no network.
     #[command(
-        after_help = "Prints {\"app_id\":\"remind\",\"accounts_url\",\"api_url\",\"version\",…}. A Silicon uses the app id to mint a short-lived token:\n  silicon-accounts login --app remind -q | remind login --slt-stdin\nExample: remind accounts --json"
+        after_help = "Prints {\"app_id\":\"remind\",\"remind_backend_url\",\"accounts_backend_url\",\"version\",…}. A Silicon uses the app id to mint a short-lived token:\n  silicon-accounts login --app remind -q | remind login --slt-stdin\nExample: remind accounts --json"
     )]
     Accounts,
     /// Sign in with Silicon Accounts: a code for Carbons, a short-lived token for Silicons.
@@ -313,7 +316,7 @@ pub enum Command {
     Clean,
     /// Read the bundled manuals offline.
     #[command(
-        after_help = "Topics: cli (default), accounts (signing in, who sees what), api, client, testing, webhooks, releases.\nExample: remind docs accounts  ·  Online: https://docs.remind.teamofsilicons.com"
+        after_help = format!("Topics: cli (default), accounts (signing in, who sees what), api, client, testing, webhooks, releases.\nExample: remind docs accounts  ·  Online: {REMIND_DOCS}")
     )]
     Docs {
         /// Which manual.
@@ -571,23 +574,21 @@ pub enum Environment {
 pub enum Config {
     /// Show local settings (never secrets).
     Show,
-    /// Save the Remind API origin used when --url and REMIND_URL are not given.
+    /// Save the Remind backend used when no flag or environment variable names one.
     #[command(
-        after_help = "Example: remind config set-url http://127.0.0.1:4181  (plain http only for this machine)"
+        after_help = "Example: remind config set-remind-backend-url http://127.0.0.1:4181  (plain http only for this machine)"
     )]
-    SetUrl {
-        /// https origin, e.g. https://api.remind.teamofsilicons.com.
-        #[arg(value_name = "URL")]
-        service_url: String,
+    SetRemindBackendUrl {
+        #[arg(value_name = "URL", help = format!("https origin, e.g. {REMIND_BACKEND}"))]
+        backend_url: String,
     },
-    /// Save the Silicon Accounts origin used when --accounts-url and ACCOUNTS_URL are not given.
+    /// Save the Silicon Accounts backend used when no flag or environment variable names one.
     #[command(
-        after_help = "Example: remind config set-accounts-url https://accounts.teamofsilicons.com"
+        after_help = "Example: remind config set-accounts-backend-url https://backend.accounts.example\nSign in again afterwards: every Silicon Accounts has its own sign-in."
     )]
-    SetAccountsUrl {
-        /// https origin.
-        #[arg(value_name = "URL")]
-        accounts_url: String,
+    SetAccountsBackendUrl {
+        #[arg(value_name = "URL", help = format!("https origin, e.g. {ACCOUNTS_BACKEND}"))]
+        backend_url: String,
     },
     /// Keep Remind's local state in <directory>/.remind from now on (the directory must exist).
     #[command(

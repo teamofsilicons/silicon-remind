@@ -89,6 +89,8 @@ pub struct Reread {
     pub member: Option<AppUser>,
 }
 
+/// Accounts one copy takes at a time to refresh; at three seconds each, far less than a claim lasts.
+const REFRESH_BATCH: i64 = 10;
 const ACCOUNT_COLUMNS: &str = "uuid, kind, public_id, display_name, pfp_url, custodian_uuid, \
      custodian_id, status, revoked_before, last_token_iat, looked_up_at";
 
@@ -457,24 +459,41 @@ impl IdentityStore {
     /// # Errors
     /// Returns database errors; individual lookup failures are retried later.
     pub async fn refresh_due_accounts(&self, limit: i64) -> Result<(), AppError> {
-        let cutoff = Utc::now()
-            - chrono::Duration::from_std(self.lookup_ttl)
-                .map_err(|error| AppError::internal("lookup_ttl", error))?;
-        let uuids: Vec<String> = sqlx::query_scalar(
-            "SELECT uuid FROM accounts WHERE status <> 'deleted'
-             AND (looked_up_at IS NULL OR looked_up_at <= $1)
-             ORDER BY looked_up_at NULLS FIRST, uuid LIMIT $2",
-        )
-        .bind(cutoff)
-        .bind(limit.clamp(1, 100))
-        .fetch_all(&self.pool)
-        .await?;
-        for uuid in uuids {
-            if let Err(error) = self.refresh_authoritative(&uuid).await {
-                tracing::warn!(%uuid, %error, "account refresh will be retried");
+        let mut left = limit.clamp(1, 100);
+        while left > 0 {
+            let uuids = self.claim_due_accounts(left.min(REFRESH_BATCH)).await?;
+            if uuids.is_empty() {
+                break;
+            }
+            for uuid in uuids {
+                left -= 1;
+                if let Err(error) = self.refresh_authoritative(&uuid).await {
+                    tracing::warn!(%uuid, %error, "account refresh will be retried");
+                }
             }
         }
         Ok(())
+    }
+
+    /// Takes a few stale accounts for this copy alone, for as long as asking about them may
+    /// take. Another copy skips them, and finds them again if this one stops in between.
+    async fn claim_due_accounts(&self, limit: i64) -> Result<Vec<String>, AppError> {
+        Ok(sqlx::query_scalar(
+            "UPDATE accounts SET refresh_claimed_until = statement_timestamp() + interval '2 minutes' \
+             WHERE uuid IN (\
+                 SELECT uuid FROM accounts WHERE status <> 'deleted' \
+                   AND (looked_up_at IS NULL \
+                        OR looked_up_at <= statement_timestamp() - $1 * interval '1 second') \
+                   AND (refresh_claimed_until IS NULL \
+                        OR refresh_claimed_until <= statement_timestamp()) \
+                 ORDER BY looked_up_at NULLS FIRST, uuid LIMIT $2 \
+                 FOR UPDATE SKIP LOCKED) \
+             RETURNING uuid",
+        )
+        .bind(i64::try_from(self.lookup_ttl.as_secs()).unwrap_or(i64::MAX))
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     async fn actor_for(&self, row: &AccountRow, credential: Credential) -> Result<Actor, AppError> {
@@ -709,6 +728,7 @@ pub(crate) fn lookup_error(error: AccountsError) -> AppError {
         AccountsError::RateLimited => AppError::RateLimited {
             retry_after_seconds: 60,
         },
+        AccountsError::Uncounted(error) => error.into(),
         AccountsError::Rejected { code, message } => AppError::invalid(code, message),
         AccountsError::Unavailable(_) => AppError::DependencyUnavailable {
             dependency: "accounts",

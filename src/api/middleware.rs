@@ -100,9 +100,12 @@ pub async fn authenticate(
     let route = request
         .extensions()
         .get::<MatchedPath>()
-        .map(|path| path.as_str().to_owned())
-        .unwrap_or_default();
+        .map_or("", MatchedPath::as_str)
+        .to_owned();
     let method = request.method().clone();
+    let selected = request
+        .extensions_mut()
+        .remove::<super::handlers::testing::SelectedEnvironment>();
     let result = async {
         let mut actor = match presented_credential(request.headers())? {
             Presented::Bearer(token) => {
@@ -111,7 +114,7 @@ pub async fn authenticate(
                     .verify_access_token(token.expose_secret())
                     .await
                     .map_err(map_accounts_error)?;
-                state.request_budget.admit(&claims.sub)?;
+                state.request_budget.admit(&claims.sub).await?;
                 if !gateway
                         .token_is_active(token.expose_secret())
                         .await
@@ -124,7 +127,7 @@ pub async fn authenticate(
                 }
                 let actor = state.identity.resolve_bearer(&claims).await?;
                 if actor.is_silicon() && state.ting.is_some()
-                    && request.extensions().get::<super::handlers::testing::EnvironmentContext>().is_none()
+                    && selected.is_none()
                     && matches!((method.as_str(), route.as_str()), ("GET", "/api/v2/auth/me") | ("POST", "/api/v2/schedules"))
                     && super::handlers::ting::enrol(&state, &actor, &token, false).await.is_err()
                 {
@@ -162,7 +165,7 @@ pub async fn authenticate(
                         )
                     })?;
                 check_proof(&state, &proof)?;
-                if let Some(user) = &proof.user { state.request_budget.admit(&user.uuid)?; }
+                if let Some(user) = &proof.user { state.request_budget.admit(&user.uuid).await?; }
                 state
                     .identity
                     .resolve_proof(&proof, proof.scopes.clone())
@@ -170,15 +173,14 @@ pub async fn authenticate(
             }
         };
         // Whoever holds a test environment's key reads everything in it.
-        if request
-            .extensions()
-            .get::<super::handlers::testing::EnvironmentContext>()
-            .is_some()
-        {
+        if selected.is_some() {
             actor.read = ReadScope::Everything;
         }
         request.extensions_mut().insert(actor);
-        Ok::<Response, AppError>(next.run(request).await)
+        Ok::<Response, AppError>(match &selected {
+            Some(environment) => environment.run(&state, request, next).await,
+            None => next.run(request).await,
+        })
     }
     .await;
     result.unwrap_or_else(axum::response::IntoResponse::into_response)
@@ -237,6 +239,7 @@ pub(crate) fn map_accounts_error(error: AccountsError) -> AppError {
         AccountsError::RateLimited => AppError::RateLimited {
             retry_after_seconds: 60,
         },
+        AccountsError::Uncounted(error) => error.into(),
     }
 }
 

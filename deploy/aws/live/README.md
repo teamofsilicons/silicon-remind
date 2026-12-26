@@ -20,6 +20,9 @@ answers 410 for the retired `backend.remind.teamofsilicons.com`. The file on the
 server also has server-wide options and the other apps' sites. They are left out here on purpose: each app that shares
 the server keeps its own part in its own repository.
 
+At the [move to backend.remind](../../../docs/migration/backend-address.md),
+[Caddyfile.remind-backend](../Caddyfile.remind-backend) takes its place: the API on `backend.remind` alone, and no pages.
+
 ## Current server
 
 Read on 2026-12-26. Ubuntu 24.04 on ARM64, without Docker. Remind runs as three systemd services, each limited to

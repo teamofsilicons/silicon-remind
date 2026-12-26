@@ -3,12 +3,14 @@
 //! whole sign-in, so two processes must never present the same one), and a request Remind
 //! answers with 401 is retried once after a refresh.
 use crate::{
+    addresses::{self, ACCOUNTS_SOURCE, REMIND_SOURCE},
     output::{CliError, EXIT_AUTH, EXIT_USAGE, Output},
-    state::{Home, Snapshot, State, StoredSignIn, slot},
+    state::{Home, Snapshot, State, StoredSignIn, sign_in_slot, slot},
 };
 use silicon_remind_client::{
     Client, Error as ClientError, Refusal, Secret,
     accounts::{self, SignIn, Tokens},
+    endpoints::REMIND_BACKEND,
 };
 use uuid::Uuid;
 
@@ -40,9 +42,9 @@ pub struct Ctx {
     /// Output mode.
     pub out: Output,
     home: Result<Home, String>,
-    /// Remind API origin, without a trailing slash.
+    /// Remind backend, without a trailing slash.
     pub url: String,
-    /// Silicon Accounts origin for new sign-ins, without a trailing slash.
+    /// Silicon Accounts backend, without a trailing slash. Only sign-ins it issued are used.
     pub accounts_url: String,
     /// Remind's app id at Silicon Accounts (its public `client_id`).
     pub app_id: String,
@@ -81,21 +83,9 @@ impl Ctx {
             },
             Home::read,
         );
-        let url = inputs
-            .url
-            .map(str::to_owned)
-            .unwrap_or_else(|| snapshot.state.url.clone())
-            .trim()
-            .trim_end_matches('/')
-            .to_owned();
-        let accounts_url = inputs
-            .accounts_url
-            .map(str::to_owned)
-            .or_else(|| snapshot.state.accounts_url.clone())
-            .unwrap_or_else(|| accounts::DEFAULT_ACCOUNTS_URL.to_owned())
-            .trim()
-            .trim_end_matches('/')
-            .to_owned();
+        let url = addresses::remind(inputs.url, snapshot.state.url.as_deref());
+        let accounts_url =
+            addresses::accounts(inputs.accounts_url, snapshot.state.accounts_url.as_deref());
         let app_id = std::env::var("REMIND_APP_ID")
             .ok()
             .map(|id| id.trim().to_owned())
@@ -137,14 +127,13 @@ impl Ctx {
     /// Where `remind login` saves and `remind logout` ends a sign-in: a test environment's own
     /// slot only when `--test` names it; a selected environment uses the production sign-in.
     pub fn sign_in_slot(&self) -> String {
-        slot(&self.url, self.explicit_test)
+        sign_in_slot(&self.url, self.explicit_test, &self.accounts_url)
     }
 
     /// A Remind client for this origin, with the test environment's key attached inside one. No
     /// credential.
     pub fn client(&self) -> anyhow::Result<Client> {
-        let client =
-            Client::new(&self.url).map_err(|error| bad_origin("--url / REMIND_URL", &error))?;
+        let client = Client::new(&self.url).map_err(|error| bad_origin(REMIND_SOURCE, &error))?;
         match self.test {
             Some(id) => Ok(client.with_test_environment(self.test_key(id)?)?),
             None => Ok(client),
@@ -153,7 +142,7 @@ impl Ctx {
 
     /// A client for production on this origin, ignoring any test environment.
     pub fn production_client(&self) -> anyhow::Result<Client> {
-        Client::new(&self.url).map_err(|error| bad_origin("--url / REMIND_URL", &error))
+        Client::new(&self.url).map_err(|error| bad_origin(REMIND_SOURCE, &error))
     }
 
     /// The saved key of test environment `id` on this origin.
@@ -176,12 +165,11 @@ impl Ctx {
 
     /// Signs in to this command's Silicon Accounts as Remind.
     pub fn sign_in_at(&self, accounts_url: &str, app_id: &str) -> anyhow::Result<SignIn> {
-        SignIn::new(accounts_url, app_id)
-            .map_err(|error| bad_origin("--accounts-url / ACCOUNTS_URL", &error))
+        SignIn::new(accounts_url, app_id).map_err(|error| bad_origin(ACCOUNTS_SOURCE, &error))
     }
 
     /// The sign-in this command uses: its own slot, else (inside a test environment) the
-    /// production sign-in of the same origin. The flag says the fallback was taken.
+    /// production sign-in of the same backends. The flag says the fallback was taken.
     pub fn effective(&self, state: &State) -> Option<(String, StoredSignIn, bool)> {
         self.effective_for(state, self.test)
     }
@@ -192,12 +180,12 @@ impl Ctx {
         state: &State,
         test: Option<Uuid>,
     ) -> Option<(String, StoredSignIn, bool)> {
-        let own = slot(&self.url, test);
+        let own = sign_in_slot(&self.url, test, &self.accounts_url);
         if let Some(stored) = state.sign_ins.get(&own) {
             return Some((own, stored.clone(), false));
         }
         if test.is_some() {
-            let production = slot(&self.url, None);
+            let production = sign_in_slot(&self.url, None, &self.accounts_url);
             if let Some(stored) = state.sign_ins.get(&production) {
                 return Some((production, stored.clone(), true));
             }
@@ -213,7 +201,22 @@ impl Ctx {
         })
     }
 
-    /// The "not signed in" failure, explaining an outdated saved sign-in when there is one.
+    /// Why there is no sign-in although this Remind has one saved: another Silicon Accounts
+    /// issued it, and its tokens never go to this one.
+    pub fn signed_in_elsewhere(&self) -> Option<String> {
+        let state = &self.snapshot.state;
+        let mut saved = state.sign_ins_anywhere(&self.url, self.test);
+        if self.test.is_some() {
+            saved.extend(state.sign_ins_anywhere(&self.url, None));
+        }
+        let stored = saved.first()?;
+        Some(format!(
+            "The sign-in of {} saved here is from another Silicon Accounts ({}), so it is not used with {}. To use it, add --accounts-backend-url {}.",
+            stored.account.id, stored.accounts_url, self.accounts_url, stored.accounts_url
+        ))
+    }
+
+    /// The "not signed in" failure, explaining a saved sign-in that cannot be used.
     pub fn not_signed_in(&self) -> anyhow::Error {
         let place = match self.test {
             Some(id) => format!("{} (test environment {id})", self.url),
@@ -223,6 +226,8 @@ impl Ctx {
             format!(
                 "Not signed in to Remind at {place}: the sign-in saved by an earlier Remind no longer works."
             )
+        } else if let Some(elsewhere) = self.signed_in_elsewhere() {
+            format!("Not signed in to Remind at {place}. {elsewhere}")
         } else {
             format!("Not signed in to Remind at {place}.")
         };
@@ -239,7 +244,9 @@ impl Ctx {
 fn bad_origin(source: &str, error: &ClientError) -> anyhow::Error {
     CliError::usage(
         format!("{} (from {source}).", error.message().trim_end_matches('.')),
-        "Use an https origin such as https://api.remind.teamofsilicons.com; plain http works only for localhost, 127.0.0.1 or ::1.",
+        format!(
+            "Use an https origin such as {REMIND_BACKEND}; plain http works only for localhost, 127.0.0.1 or ::1."
+        ),
     )
     .into()
 }

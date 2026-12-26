@@ -13,8 +13,10 @@
 
 pub mod api;
 pub mod application;
+pub mod commands;
 pub mod config;
 pub mod domain;
+pub mod endpoints;
 pub mod error;
 pub mod infrastructure;
 pub mod logging;
