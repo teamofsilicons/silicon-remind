@@ -63,7 +63,7 @@ with the [API guide](docs/api/README.md). The [standalone interface guide](docs/
 
 ## Prerequisites
 
-- Rust 1.98.0; `rust-toolchain.toml` installs `rustfmt` and Clippy.
+- Rust 1.101.0; `rust-toolchain.toml` installs `rustfmt` and Clippy.
 - PostgreSQL 17 or newer; the tests run on 18.
 - Docker with Compose v2 for the container workflow (optional).
 - Python 3 plus `openapi-spec-validator==0.7.2` only for local OpenAPI validation.

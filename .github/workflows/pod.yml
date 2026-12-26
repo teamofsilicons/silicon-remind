@@ -36,8 +36,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt,clippy
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
@@ -46,11 +46,11 @@ jobs:
       - run: python3 deploy/aws/test_bootstrap_grants.py
       - run: python3 scripts/sync-package-docs.py --check && python3 -m py_compile scripts/*.py
       # The pages only call the backend at another address: they must still build.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ !cancelled() }}
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         if: ${{ !cancelled() }}
         with:
           version: 10.33.0
@@ -69,9 +69,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -79,11 +79,11 @@ jobs:
           cache-from: type=gha,scope=pod
           cache-to: type=gha,scope=pod,mode=max
       # 0.7.2, which is live: during the update it runs next to the new tables.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: e3d909d35f18c9718483f268ff513e2d0363fc63
           path: old
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: old
           target: runtime
