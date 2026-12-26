@@ -16,7 +16,7 @@
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1160.0",
     "@tanstack/react-query": "5.104.1",
-    "@teamofsilicons/silicon-ui": "0.9.0",
+    "@teamofsilicons/silicon-ui": "0.10.0",
     "@vercel/oidc-aws-credentials-provider": "3.3.17",
     "lucide-react": "1.52.0",
     "next": "16.3.8",

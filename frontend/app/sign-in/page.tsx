@@ -65,7 +65,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
           {session && !error && !reason ? (
             <>
               <p className={styles.lede}>You are signed in as <strong>{session.account.display_name}</strong> ({session.account.id}).</p>
-              <ButtonLink href={back} size="lg">Continue to {appConfig.name}</ButtonLink>
+              <ButtonLink href={back} size="lg">{`Continue to ${appConfig.name}`}</ButtonLink>
               <ButtonLink href={`/auth/sign-in?prompt=select_account&return_to=${encodeURIComponent(back)}`} size="lg" variant="secondary">Use another account</ButtonLink>
             </>
           ) : (
