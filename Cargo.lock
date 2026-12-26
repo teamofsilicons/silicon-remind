@@ -3279,7 +3279,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-remind"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-remind-cli"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3346,7 +3346,7 @@ dependencies = [
 
 [[package]]
 name = "silicon-remind-client"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "reqwest",
