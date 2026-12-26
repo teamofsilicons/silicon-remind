@@ -93,7 +93,7 @@ jobs:
       - name: Install the Linux baseline toolchain
         if: runner.os == 'Linux'
         run: |
-          python3 -m pip install 'cargo-zigbuild==0.23.4' 'ziglang==0.15.2'
+          python3 -m pip install 'cargo-zigbuild==0.25.1' 'ziglang==0.15.2'
           python3 -c 'from pathlib import Path; import ziglang; print("CARGO_ZIGBUILD_ZIG_PATH=" + str(Path(ziglang.__file__).with_name("zig")))' >> "$GITHUB_ENV"
       - name: Build the Linux CLI for the glibc 2.28 baseline
         if: runner.os == 'Linux'
