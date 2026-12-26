@@ -885,6 +885,21 @@ mod tests {
         Ok(())
     }
 
+    /// deploy/pods asks the finished image for a time in each of these zones: which names are
+    /// accepted comes from this program, and the times come from files in the image.
+    #[test]
+    fn the_test_of_the_image_knows_every_accepted_zone() {
+        let mut names: Vec<&str> = chrono_tz::TZ_VARIANTS
+            .iter()
+            .map(|zone| zone.name())
+            .collect();
+        names.sort_unstable();
+        let tested: Vec<&str> = include_str!("../../deploy/pods/test/zones.txt")
+            .lines()
+            .collect();
+        assert_eq!(names, tested);
+    }
+
     #[test]
     fn timezone_must_be_an_iana_identifier() -> Result<(), Box<dyn std::error::Error>> {
         let now = instant(2026, 8, 31, 9, 0)?;

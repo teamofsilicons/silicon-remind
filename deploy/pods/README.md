@@ -33,7 +33,7 @@ removed at the end. A test only passes when every one of its steps ran.
 deploy/pods/test.sh IMAGE           # all four at the same time: this has to pass before anything goes live
 deploy/pods/restart.sh IMAGE        # one API and one worker: stopped, killed, and started with nothing kept
 deploy/pods/migrate-test.sh IMAGE   # an empty database, and a full one of version 0.7.2
-deploy/pods/backend-test.sh IMAGE   # every API call of openapi.yaml in four ways, and the timed work
+deploy/pods/backend-test.sh IMAGE   # every API call of openapi.yaml in four ways, every time zone, the timed work
 deploy/pods/two-copies.sh IMAGE     # two APIs and two workers together
 ```
 
@@ -84,6 +84,9 @@ standard is left out.
 - **Database users.** The programs use `remind_runtime`, which cannot change tables, and `remind_testing` for the test
   database, which it owns. The migrator owns the main tables. [runtime-grants.sql](../runtime-grants.sql) gives
   `remind_runtime` its rights, for tables that come later too.
+- **Time zones come from files in the image.** Remind accepts every name that `chrono-tz` knows, also old ones like
+  `Asia/Calcutta`, which many browsers send for India. The times come from `/usr/share/zoneinfo`. Without a file for a
+  name, saved reminders with it would fail, so the backend test asks for all of them (`test/zones.txt`).
 - **The encryption keys must move unchanged.** Without the same `REMIND_ENCRYPTION_KEYRING`, saved webhook addresses and
   the keys of test environments cannot be read any more.
 - **A practice copy gets no real secrets and no way out.** The closed network is what protects people: a worker sends what

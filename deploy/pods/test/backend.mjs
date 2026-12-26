@@ -234,6 +234,41 @@ await run({
     return `${documented().length} calls in four ways, ${turn} requests`;
   },
 
+  // Every zone name that Remind accepts, old ones too: the times come from files in the image.
+  async zones() {
+    const names = readFileSync("/test/zones.txt", "utf8").trim().split("\n");
+    assert.ok(names.length > 500, `only ${names.length} zones`);
+    const failed = [];
+    const different = [];
+    let compared = 0;
+    // Three Silicons, because one may ask 300 times a minute.
+    await Promise.all([0, 1, 2].map(async (part) => {
+      const token = await signIn(silicon(`Zones${part}`));
+      for (let n = part; n < names.length; n += 3) {
+        const timezone = names[n];
+        const answer = await call(COPIES[n % 2], "POST", "/api/v2/schedules", {
+          token, body: reminder("zone", { kind: "recurring", cron: "0 9 15 7 *", timezone }), headers: { "idempotency-key": randomUUID() },
+        });
+        if (answer.status !== 201 || !answer.body.next_run_at) {
+          failed.push(`${timezone} (${answer.status})`);
+          continue;
+        }
+        let there;
+        try {
+          there = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit" }).format(new Date(answer.body.next_run_at));
+        } catch {
+          continue; // Node does not know this name
+        }
+        compared += 1;
+        if (there !== "09:00") different.push(`${timezone} ${there}`);
+      }
+    }));
+    assert.deepEqual(failed, [], `${failed.length} of ${names.length} zones have no next time`);
+    // The zone data of Node may be a little older or newer than the one in the image.
+    assert.ok(different.length <= 3, `${different.length} of ${compared} zones have another time than in Node: ${different.slice(0, 10).join(", ")}`);
+    return `${names.length} names have a next time; ${compared - different.length} of the ${compared} that Node knows too agree with it${different.map((one) => `, not ${one}`).join("")}`;
+  },
+
   // Everything a worker does by itself.
   async timers() {
     await stand("forget", {});
@@ -245,6 +280,12 @@ await run({
     const often = await remind(COPIES[1], token, reminder("often", { kind: "recurring" }));
     const made = await expect(201, COPIES[0], "POST", "/api/v2/test-environments", { token, body: { name: `timers ${randomUUID()}` } });
     const { key } = made.body;
+    // The old and the new name of one zone: at the same minute of the day there, so at the same moment.
+    const [hour, minute] = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }).format(new Date(Date.now() + 90_000)).split(":").map(Number);
+    const india = [];
+    for (const timezone of ["Asia/Calcutta", "Asia/Kolkata"]) {
+      india.push(await remind(COPIES[0], token, reminder(timezone, { kind: "recurring", cron: `${minute} ${hour} * * *`, timezone })));
+    }
     await expect(201, COPIES[0], "POST", "/api/v2/webhooks", { token, key, body: { endpoint_url: "http://hooks:9000/hook/never" } });
     const simulated = await remind(COPIES[0], token, reminder("simulated"), { key });
 
@@ -264,12 +305,15 @@ await run({
     assert.equal(headers["webhook-signature"], `v1,${signature}`, "the signature of the webhook is wrong");
     assert.ok(body.includes("once"));
 
+    const [old, today] = await delivered(COPIES[0], token, india, 100);
+    assert.equal(old.scheduled_for, today.scheduled_for, "Asia/Calcutta and Asia/Kolkata went out at different times");
+
     await until("the reminder in the test environment", 60, async () => {
       const answer = await expect(200, COPIES[1], "GET", `/api/v2/schedules/${simulated.id}/executions`, { token, key });
       return answer.body.items.some((item) => item.status === "delivered");
     }, 1000);
     assert.equal((await calls()).filter((one) => one.name === "never").length, 0, "a test environment sent a real webhook");
-    return "a reminder for once, one that repeats, their signatures, and one in a test environment that sends nothing";
+    return "a reminder for once, one that repeats, their signatures, two in India under its old and its new name, and one in a test environment that sends nothing";
   },
 });
 
