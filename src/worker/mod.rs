@@ -41,6 +41,7 @@ struct WorkerRuntime {
     poll_interval: Duration,
     retention_interval: Duration,
     metrics: Metrics,
+    left_out: scheduler::LeftOut,
     stopping: Stopping,
 }
 
@@ -133,6 +134,7 @@ pub async fn run(settings: Settings) -> anyhow::Result<()> {
         poll_interval: settings.worker.poll_interval,
         retention_interval: settings.retention.sweep_interval,
         metrics,
+        left_out: scheduler::LeftOut::default(),
         stopping,
     };
     Box::pin(serve_worker(
@@ -257,6 +259,7 @@ async fn deliver_reminders(runtime: &WorkerRuntime) {
             &runtime.worker_id,
             runtime.batch_size,
             &runtime.metrics,
+            &runtime.left_out,
         )
         .await;
     }
@@ -365,6 +368,7 @@ async fn run_work_cycle(
     worker_id: &str,
     batch_size: u32,
     metrics: &Metrics,
+    left_out: &scheduler::LeftOut,
 ) {
     let now = match repository.now().await {
         Ok(now) => now,
@@ -393,7 +397,9 @@ async fn run_work_cycle(
         }
     }
 
-    match scheduler::materialize_due(repository, worker_id, now, batch_size, metrics).await {
+    match scheduler::materialize_due(repository, worker_id, now, batch_size, metrics, left_out)
+        .await
+    {
         Ok(count) if count > 0 => {
             tracing::debug!(count, "materialized due reminder executions");
         }
@@ -442,6 +448,7 @@ async fn run_test_cycles(
                 &runtime.worker_id,
                 runtime.batch_size,
                 &runtime.metrics,
+                &runtime.left_out,
             )
             .await;
             retention::sweep(

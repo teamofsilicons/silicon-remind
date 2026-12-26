@@ -39,6 +39,12 @@ The worker posts UTF-8 JSON:
 is not linked to an account yet. `silicon_id` is the Silicon's current `si:` id, which can
 change.
 
+A late reminder has one more field in its `payload`: `"late": true`. Late means that Remind got to
+it more than 10 minutes after `scheduled_for`, for example after a break of the service. A reminder
+that is on time does not have the field. `text` stays exactly what was saved; only the Ting says in
+front of its text when the reminder was due. A repeating reminder that missed several times goes out
+once, for the first time it missed, and then goes on with its next normal time.
+
 `webhook-id` and `Idempotency-Key` contain the execution UUID. When a signing
 secret is configured, `webhook-timestamp` contains the attempt's Unix seconds
 and `webhook-signature` is `v1,` plus standard padded base64 HMAC-SHA256 over

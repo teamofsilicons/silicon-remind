@@ -19,7 +19,7 @@ use crate::{
     shutdown::Stopping,
     worker::{
         delivery::{DeliveryProcessor, DeliveryProcessorConfig},
-        scheduler::materialize_due,
+        scheduler::{LeftOut, materialize_due},
     },
 };
 
@@ -59,7 +59,15 @@ impl Due {
         let state = ApiState::new(&settings, harness.pool.clone())?;
         let history = create_due(&harness, &token, "due-once-key").await?;
         let now = state.repository.now().await?;
-        materialize_due(&state.repository, "test", now, 4, &state.metrics).await?;
+        materialize_due(
+            &state.repository,
+            "test",
+            now,
+            4,
+            &state.metrics,
+            &LeftOut::default(),
+        )
+        .await?;
         Ok(Self {
             harness,
             state,
@@ -300,5 +308,151 @@ async fn stale_accounts_are_asked_about_by_one_worker() -> anyhow::Result<()> {
         let asked = requests.iter().filter(|r| r.url.path() == route).count();
         assert_eq!(asked, 1, "{name}");
     }
+    Ok(())
+}
+
+/// The first in the row cannot be worked out, the second one the database refuses. Each fills a
+/// whole batch alone. The good one behind them goes out, and the broken ones stay as they were.
+#[tokio::test]
+async fn a_broken_reminder_stops_nobody_else() -> anyhow::Result<()> {
+    let harness = Harness::new().await?;
+    harness
+        .seed("One", ActorKind::Silicon, "si:one", None)
+        .await?;
+    let token = harness.bearer("One", ActorKind::Silicon, "si:one")?;
+    let settings = Settings::for_tests(&harness.accounts.uri(), &harness.database.url)?;
+    let state = ApiState::new(&settings, harness.pool.clone())?;
+    let mut ids = Vec::new();
+    for name in ["zone", "refused", "good"] {
+        let history = create_due(&harness, &token, &format!("broken-{name}-key")).await?;
+        let id = history.split('/').nth(4).context("the reminder's id")?;
+        ids.push(uuid::Uuid::parse_str(id)?);
+    }
+    let [zone, refused, good] = ids[..] else {
+        anyhow::bail!("three reminders");
+    };
+    let mut change = harness.pool.begin().await?;
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *change)
+        .await?;
+    sqlx::query(
+        "UPDATE schedules SET schedule_kind = 'recurring', timezone = 'Mars/Olympus', \
+             next_run_at = next_run_at - interval '2 hours' WHERE id = $1",
+    )
+    .bind(zone)
+    .execute(&mut *change)
+    .await?;
+    sqlx::query("UPDATE schedules SET next_run_at = next_run_at - interval '1 hour' WHERE id = $1")
+        .bind(refused)
+        .execute(&mut *change)
+        .await?;
+    change.commit().await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "ALTER TABLE executions ADD CONSTRAINT refused CHECK (schedule_id <> '{refused}')"
+    )))
+    .execute(&harness.pool)
+    .await?;
+    let rows = async || -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT to_jsonb(s)::text FROM schedules s WHERE id = ANY($1) ORDER BY id",
+        )
+        .bind([zone, refused])
+        .fetch_all(&harness.pool)
+        .await?)
+    };
+    let before = rows().await?;
+    let left_out = LeftOut::default();
+    let mut created = Vec::new();
+    for _ in 0..4 {
+        let now = state.repository.now().await?;
+        created.push(
+            materialize_due(&state.repository, "test", now, 1, &state.metrics, &left_out).await?,
+        );
+    }
+    assert_eq!(
+        created,
+        [0, 0, 1, 0],
+        "the broken ones fill no more batches"
+    );
+    assert_eq!(state.metrics.reminders_left_out.get(), 2);
+    assert_eq!(rows().await?, before);
+    let made: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT schedule_id FROM executions")
+        .fetch_all(&harness.pool)
+        .await?;
+    assert_eq!(made, [good]);
+
+    // A new worker tries them again, also all in one batch.
+    let now = state.repository.now().await?;
+    let again = LeftOut::default();
+    materialize_due(&state.repository, "new", now, 100, &state.metrics, &again).await?;
+    assert_eq!(state.metrics.reminders_left_out.get(), 4);
+    Ok(())
+}
+
+/// The note depends on stored times only: a second try hours later sends the same.
+#[tokio::test]
+async fn a_late_reminder_is_the_same_at_every_try() -> anyhow::Result<()> {
+    let due = Due::new(&["a"]).await?;
+    Mock::given(method("POST"))
+        .and(path("/a"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&due.harness.accounts)
+        .await;
+    due.answers("a", slow(0)).await;
+    let mut change = due.harness.pool.begin().await?;
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *change)
+        .await?;
+    sqlx::query(
+        "UPDATE executions SET scheduled_for = created_at - interval '10 minutes 1 second'",
+    )
+    .execute(&mut *change)
+    .await?;
+    change.commit().await?;
+    let worker = due.worker("late", Stopping::default())?;
+    worker.run_once().await?;
+    due.retry_now().await?;
+    worker.run_once().await?;
+    let requests = due
+        .harness
+        .accounts
+        .received_requests()
+        .await
+        .context("the receiver keeps its requests")?;
+    let bodies: Vec<&Vec<u8>> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/a")
+        .map(|request| &request.body)
+        .collect();
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0], bodies[1]);
+    let body: serde_json::Value = serde_json::from_slice(bodies[0])?;
+    assert_eq!(body["payload"]["late"], true, "{body}");
+    assert_eq!(body["payload"]["text"], "Check the build", "{body}");
+    Ok(())
+}
+
+/// Ten minutes and less is normal work, for example a retry or a short restart.
+#[tokio::test]
+async fn a_reminder_on_time_has_no_note() -> anyhow::Result<()> {
+    let due = Due::new(&["a"]).await?;
+    due.answers("a", slow(0)).await;
+    due.worker("on-time", Stopping::default())?
+        .run_once()
+        .await?;
+    let requests = due
+        .harness
+        .accounts
+        .received_requests()
+        .await
+        .context("the receiver keeps its requests")?;
+    let request = requests
+        .iter()
+        .find(|request| request.url.path() == "/a")
+        .context("the webhook was asked")?;
+    let body: serde_json::Value = serde_json::from_slice(&request.body)?;
+    assert_eq!(body["payload"].get("late"), None, "{body}");
     Ok(())
 }

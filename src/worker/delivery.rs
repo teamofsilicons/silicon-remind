@@ -14,6 +14,7 @@
 
 use std::{collections::HashMap, future::Future, time::Duration};
 
+use chrono::TimeDelta;
 use secrecy::ExposeSecret as _;
 use sha2::{Digest as _, Sha256};
 use tokio::{
@@ -38,6 +39,10 @@ use crate::{
     shutdown::Stopping,
 };
 
+/// A reminder is late when its occurrence was saved more than this after its time. Both times are
+/// stored, so the answer is the same at every try. Ting takes the same `key` again only with
+/// exactly the same content.
+const LATE_AFTER: TimeDelta = TimeDelta::minutes(10);
 /// A send ends at least this long before its claim does: time to save the answer.
 const SAVE_MARGIN: Duration = Duration::from_secs(5);
 /// Waits between tries to save an answer while the database is away for a moment.
@@ -227,6 +232,7 @@ impl DeliveryProcessor {
             text: execution.text.clone(),
             scheduled_for: execution.scheduled_for,
             timezone: execution.timezone.clone(),
+            late: execution.created_at - execution.scheduled_for > LATE_AFTER,
         };
         let (ting, hooks) = tokio::join!(
             async {

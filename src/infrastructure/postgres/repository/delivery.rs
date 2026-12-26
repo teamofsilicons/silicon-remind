@@ -59,7 +59,8 @@ impl PostgresRepository {
             .map_err(RepositoryError::from)
     }
 
-    /// Locks a bounded batch of due schedules whose owner may receive reminders.
+    /// Locks a bounded batch of due schedules whose owner may receive reminders, without the
+    /// ones in `left_out`.
     ///
     /// The caller computes each recurring schedule's next occurrence, calls
     /// [`Self::materialize_locked_occurrence`] for every row, then commits the
@@ -73,12 +74,14 @@ impl PostgresRepository {
         transaction: &mut Transaction<'_, Postgres>,
         now: DateTime<Utc>,
         limit: u32,
+        left_out: &[Uuid],
     ) -> Result<Vec<ScheduleRow>, RepositoryError> {
         validate_worker_limit(limit)?;
         let sql = format!(
             "SELECT {SCHEDULE_COLUMNS} FROM schedules s \
              WHERE s.status = 'active' AND s.deleted_at IS NULL \
                AND s.next_run_at IS NOT NULL AND s.next_run_at <= $1 \
+               AND s.id <> ALL($3) \
                AND {OWNER_IS_LIVE} \
              ORDER BY s.next_run_at, s.id \
              FOR UPDATE OF s SKIP LOCKED \
@@ -87,6 +90,7 @@ impl PostgresRepository {
         sqlx::query_as::<_, ScheduleRow>(AssertSqlSafe(sql))
             .bind(now)
             .bind(i64::from(limit))
+            .bind(left_out)
             .fetch_all(&mut **transaction)
             .await
             .map_err(RepositoryError::from)

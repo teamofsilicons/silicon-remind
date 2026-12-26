@@ -51,6 +51,8 @@ pub struct ReminderEvent {
     pub scheduled_for: DateTime<Utc>,
     /// IANA timezone retained for the receiving Silicon.
     pub timezone: String,
+    /// Remind got to it long after its time, for example after a break of the service.
+    pub late: bool,
 }
 
 /// Local delivery receipt marker. Generic webhooks do not have to return IDs.
@@ -274,6 +276,7 @@ impl<'a> EventEnvelope<'a> {
                 text: &event.text,
                 scheduled_for: event.scheduled_for,
                 timezone: &event.timezone,
+                late: event.late,
             },
         }
     }
@@ -288,6 +291,8 @@ struct EventPayload<'a> {
     text: &'a str,
     scheduled_for: DateTime<Utc>,
     timezone: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    late: bool,
 }
 
 type HmacSha256 = Hmac<Sha256>;

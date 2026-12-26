@@ -40,6 +40,7 @@ impl Fixture {
                 text: "Prepare the daily report".to_owned(),
                 scheduled_for,
                 timezone: "Asia/Kolkata".to_owned(),
+                late: false,
             },
         })
     }
@@ -180,6 +181,31 @@ async fn accepted_delivery_has_exact_envelope_idempotency_and_hmac_contract() ->
     ensure!(
         body == expected_body,
         "webhook event envelope changed: {body:#}"
+    );
+    Ok(())
+}
+
+/// Only a late reminder has the field, so that nothing changes for everybody else.
+#[tokio::test]
+async fn a_late_reminder_has_one_more_field_and_the_same_text() -> Result<()> {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut fixture = Fixture::new()?;
+    fixture.event.late = true;
+    client()?
+        .deliver(&unsigned_destination(&server)?, &fixture.event, fixture.now)
+        .await?;
+    let requests = server.received_requests().await.context("no requests")?;
+    let request = requests.first().context("no request")?;
+    let body: Value = serde_json::from_slice(&request.body)?;
+    ensure!(body["payload"]["late"] == json!(true), "{body:#}");
+    ensure!(
+        body["payload"]["text"] == json!(fixture.event.text),
+        "{body:#}"
     );
     Ok(())
 }

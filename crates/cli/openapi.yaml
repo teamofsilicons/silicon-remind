@@ -515,7 +515,9 @@ paths:
       operationId: subscribeWebhook
       summary: Add a webhook subscription for the calling Silicon
       description: At most 20 subscriptions may be active; each due reminder is delivered to all of
-        them. The access token is checked with Silicon Accounts first.
+        them. A reminder that Remind got to more than 10 minutes after its time has `late` set to
+        true in its payload; others do not have that field. The access token is checked with Silicon
+        Accounts first.
       parameters:
       - $ref: '#/components/parameters/TestKey'
       requestBody:

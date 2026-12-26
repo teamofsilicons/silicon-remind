@@ -18,7 +18,7 @@ use crate::{
     metrics::Metrics,
     worker::{
         delivery::{DeliveryProcessor, DeliveryProcessorConfig},
-        scheduler::materialize_due,
+        scheduler::{LeftOut, materialize_due},
     },
 };
 
@@ -150,6 +150,7 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
             state.repository.now().await?,
             4,
             &state.metrics,
+            &LeftOut::default(),
         )
         .await?;
         assert_eq!(worker.run_once().await?, 1);

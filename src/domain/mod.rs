@@ -20,7 +20,7 @@ pub use identity::{
 };
 pub use schedule::{
     ARCHIVE_RETENTION_DAYS, CreateScheduleCommand, CronExpression, MAX_SCHEDULE_STATUS_BATCH_SIZE,
-    NewSchedule, PatchScheduleCommand, PatchValue, Schedule, ScheduleKind, ScheduleSection,
-    ScheduleStatus, ScheduleStatusTransitionError, ScheduleTiming, ScheduleValidationError,
-    ValidatedSchedulePatch, next_recurring_occurrence,
+    MAX_TEXT_BYTES, NewSchedule, PatchScheduleCommand, PatchValue, Schedule, ScheduleKind,
+    ScheduleSection, ScheduleStatus, ScheduleStatusTransitionError, ScheduleTiming,
+    ScheduleValidationError, ValidatedSchedulePatch, next_recurring_occurrence,
 };
