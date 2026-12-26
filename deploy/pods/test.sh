@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# All backend tests against a finished image: a restart, migrate, every API call, and several copies
-# together. They run at the same time, each with its own database. It ends with 0 only when all of
-# them ran and passed. See README.md.
+# All backend tests against a finished image: a restart, a break of six hours, migrate, every API
+# call, and several copies together. They run at the same time, each with its own database. It ends
+# with 0 only when all of them ran and passed. See README.md.
 #
 #   deploy/pods/test.sh IMAGE
 set -u
@@ -12,7 +12,7 @@ logs=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$logs"' EXIT
 trap 'exit 130' INT TERM
 
-scripts=(restart.sh migrate-test.sh backend-test.sh two-copies.sh)
+scripts=(restart.sh break.sh migrate-test.sh backend-test.sh two-copies.sh)
 running=()
 for script in "${scripts[@]}"; do
   "./$script" "$1" >"$logs/$script" 2>&1 & running+=($!)

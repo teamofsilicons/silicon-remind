@@ -30,8 +30,9 @@ runs in containers of its own network with PostgreSQL 18, against small stand-in
 removed at the end. A test only passes when every one of its steps ran.
 
 ```sh
-deploy/pods/test.sh IMAGE           # all four at the same time: this has to pass before anything goes live
+deploy/pods/test.sh IMAGE           # all five at the same time: this has to pass before anything goes live
 deploy/pods/restart.sh IMAGE        # one API and one worker: stopped, killed, and started with nothing kept
+deploy/pods/break.sh IMAGE          # one API and one worker: nothing ran for six hours
 deploy/pods/migrate-test.sh IMAGE   # an empty database, and a full one of version 0.7.2
 deploy/pods/backend-test.sh IMAGE   # every API call of openapi.yaml in four ways, every time zone, the timed work
 deploy/pods/two-copies.sh IMAGE     # two APIs and two workers together
@@ -48,6 +49,17 @@ What `restart.sh` checks, with 40 reminders of three slow sends each:
 
 After a kill, reminders that nobody had begun go out as soon as a worker runs. One that was being sent waits until its
 claim ends, at most 60 seconds (`REMIND_WORKER_LEASE_SECONDS`).
+
+`break.sh` sets the stored times back by six hours while no worker runs, and then starts one:
+
+| step | what must be true |
+| --- | --- |
+| `waiting`, `missed`, `after` | what was missed goes out once: one for once, one of every 15 minutes, one of every hour, a daily one, and one with the old zone name `Asia/Calcutta`. It says that it is late, and goes on with its next normal time. A paused one and a daily one of later do not go out. One that Ting already had goes on with the webhook that failed, without a note |
+| the broken ones | 120 reminders that cannot be worked out come first, more than one batch. The others go out all the same, and the broken ones stay as they were |
+| `crowd`, `all` | 500 missed at once: each comes once at Ting and once at the webhook |
+
+A reminder is late when the worker got to it more than 10 minutes after its time. The Ting then says so in front of its
+text, and a webhook gets `late: true` ([docs/webhook-delivery.md](../../docs/webhook-delivery.md)).
 
 `migrate-test.sh` fills every table of 0.7.2 with made-up records, on PostgreSQL 18 and on 17, where the live records
 still are. After `migrate`, every row must be exactly as before, in the test environments too.
