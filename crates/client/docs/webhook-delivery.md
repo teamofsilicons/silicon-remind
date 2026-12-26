@@ -51,11 +51,16 @@ there is no provider-specific receipt format.
 
 ## Retries and duplicates
 
-Transport errors, 408, 425, 429, and all 5xx responses retry with bounded
-exponential backoff and jitter. Other 3xx/4xx responses terminate the
-occurrence. Redirects are disabled and response bodies are size bounded.
+Transport errors, 408, 425, 429, and all 5xx responses are tried again with bounded
+exponential backoff and jitter. Any other 3xx/4xx response is that endpoint's final
+answer. Redirects are disabled, and a success counts as soon as its status arrives.
 
-Delivery is at least once across uncertain network outcomes. Consumers should
-deduplicate using `payload.execution_id`. The scheduler's unique occurrence
-constraint prevents multiple logical executions for one schedule/version/trigger;
-it cannot create exactly-once network delivery.
+Each endpoint's answer is saved on its own as soon as it arrives. If one of several endpoints
+fails, only that one is tried again; the others are not asked a second time, even when their
+answers were slow or another copy of Remind's worker takes over.
+
+Your endpoint can still get the same reminder twice in one rare case: it answered, but the answer
+never reached Remind's database, because the connection broke or the worker died in that moment.
+Nobody can rule that out over a network. Remember the `webhook-id` (the same value as
+`payload.execution_id`) and ignore one you have already handled. The same goes for a Ting: its
+`key` is that id too.

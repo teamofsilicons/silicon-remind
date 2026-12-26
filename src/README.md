@@ -9,19 +9,23 @@ it. It is called by the [website](../frontend/README.md)'s server, the [`remind`
 interfaces and other apps, and by Silicon Accounts, which reports account changes. The HTTP API is described in
 [openapi.yaml](../openapi.yaml).
 
-One crate, three programs ([bin/](bin)):
+One crate, four programs ([bin/](bin)):
 
 | program | what it does |
 | --- | --- |
-| `remind-api` | answers the HTTP API under `/api/v2` and receives Silicon Accounts' webhook on `/webhook/` |
+| `remind-server` | for pods: `serve` is the API and `migrate` updates the database. [deploy/pods](../deploy/pods/README.md) has the image |
 | `remind-worker` | finds due reminders, delivers them, retries, cleans up old ones and mails bug reports |
-| `remind-migrate` | updates the database schema, then stops. The other two never do this themselves |
+| `remind-api` | the same API, as today's server starts it: under `/api/v2`, and Silicon Accounts' webhook on `/webhook/` |
+| `remind-migrate` | updates the database schema, then stops. The API and the worker never do this themselves |
+
+Any number of copies of the API and the worker can run side by side. What they share is in the database.
 
 ## How it works
 
 **A request** goes through these steps, set up in [api/mod.rs](api/mod.rs):
 
-1. A test key, if sent, selects that test environment's own data ([api/handlers/testing.rs](api/handlers/testing.rs)).
+1. A test key, if sent, must belong to a test environment. Once the caller is signed in too, the request uses that
+   environment's own data ([api/handlers/testing.rs](api/handlers/testing.rs)).
 2. Only API version 2 is accepted; version 1 answers 410 ([api/contracts.rs](api/contracts.rs)).
 3. The access token's signature is checked here, then Silicon Accounts is asked whether the token still counts
    ([api/middleware.rs](api/middleware.rs), [infrastructure/accounts.rs](infrastructure/accounts.rs)). Some apps may read
@@ -35,8 +39,9 @@ One crate, three programs ([bin/](bin)):
 1. [worker/scheduler.rs](worker/scheduler.rs) writes one execution for the due time and sets the next time, together.
 2. [worker/delivery.rs](worker/delivery.rs) claims the execution for a limited time and sends it to the Silicon's Ting
    inbox ([infrastructure/ting.rs](infrastructure/ting.rs)) and to its webhooks
-   ([infrastructure/webhook.rs](infrastructure/webhook.rs)). A temporary failure is tried again, with longer and longer
-   waits, up to 8 times.
+   ([infrastructure/webhook.rs](infrastructure/webhook.rs)). Before each send it asks the database whether the claim is
+   still its own, and extends it. Each answer is saved at once, so a retry goes only to who has not answered. A temporary
+   failure is tried again, with longer and longer waits, up to 8 times.
 3. [worker/retention.rs](worker/retention.rs) removes archived reminders after 45 days.
 
 ## Run and test
@@ -74,7 +79,8 @@ checks them; a wrong one stops the program before it does any work. The default 
 
 In PostgreSQL. The schema is in [migrations/](../migrations), and `remind-migrate` carries it inside. The main tables:
 `schedules` (reminders), `executions` (each time one came due, and how delivery went), `hook_destinations` (webhooks),
-`accounts` and `account_keys`, `reminder_viewers` and `silicon_allowances` (sharing), `deleted_reminders`. Test
+`execution_webhook_deliveries` (what each webhook answered), `accounts` and `account_keys`, `reminder_viewers` and
+`silicon_allowances` (sharing), `deleted_reminders`, `request_counts` (limits, for all copies together). Test
 environments live in a separate database, one schema each; the tables that manage them are in
 [testing/migrations/](../testing/migrations).
 
@@ -83,12 +89,16 @@ environments live in a separate database, one schema each; the tables that manag
 - The programs do not start while an old setting name (`ACCOUNTS_URL`, `ACCOUNTS_API_URL`, `REMIND_PUBLIC_BASE_URL`,
   `REMIND_TING_URL`) is set. The message says which name replaces it.
 - If the worker was down when a recurring reminder came due several times, it is sent once and not once per missed time.
-- A receiver can get the same reminder twice, for example when its answer got lost. It should ignore an execution id it
-  has seen. If one webhook of a Silicon fails, the retry goes to all of its webhooks.
+- A receiver can get the same reminder twice when its answer got lost: on the way, or because the worker died before it
+  could save it. It should ignore an execution id it has seen.
 - Only Silicons create and change reminders. Carbons (people) read them, and manage sharing and test environments.
 - If Silicon Accounts cannot be reached, requests fail, because every one is checked there.
-- Limits per account: 1,000 kept reminders, archived ones included, 20 webhooks, and 300 requests a minute for each
-  running `remind-api`.
+- Limits per account: 1,000 kept reminders, archived ones included, 20 webhooks, and 300 requests a minute at all copies
+  of the API together ([infrastructure/limits.rs](infrastructure/limits.rs)).
+- Each program opens at most 5 connections to the main database (`REMIND_DATABASE_MAX_CONNECTIONS`) and at most 9 to the
+  one with the test environments.
+- When a program is told to stop, `/readyz` says no at once. The API finishes its requests; the worker finishes the sends
+  that are running and gives the rest back, so that another worker goes on without waiting.
 - An account can own rows under several storage keys, because data from before the move to Silicon Accounts kept its old
   key. Always go through `account_keys`; never compare an account's id with a row's owner.
 - In production, webhooks must be `https` and may not point to private network addresses. Redirects are not followed.
