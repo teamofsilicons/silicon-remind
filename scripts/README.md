@@ -42,7 +42,7 @@ From the root of the repository:
 REMIND_TEST_STACK=/path/to/test-stack.json scripts/dev-accounts.sh --build
 REMIND_TEST_STACK=/path/to/test-stack.json scripts/e2e-accounts.sh
 python3 scripts/sync-package-docs.py --check
-scripts/package-apps.sh 0.7.1 macos-aarch64 target/release/remind
+scripts/package-apps.sh 0.7.2 macos-aarch64 target/release/remind
 ```
 
 They need Python 3.9 or newer. The id move also needs `accounts_uuid128.requirements.txt`, and packing needs

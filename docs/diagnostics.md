@@ -9,7 +9,7 @@ remind report 'Steps to reproduce; expected result; actual result' --pr https://
 remind report-status <report-id> --json
 ```
 
-Sign in first (`remind login`, or a Silicon's short-lived token as in the [CLI guide](cli/README.md)). The PR is optional; without it the CLI shows the repository where you can propose a fix. Include enough reproduction detail to investigate, but never include credentials. Reports go from `remind@teamofsilicons.com` through Postmark to `saketdev12@gmail.com`, `shubhastro2@gmails.com`, and `bugs@teamofsilicons.com`, exactly as specified in the product understanding. No other application emails are sent.
+Sign in first (`remind login`, or a Silicon's short-lived token as in the [CLI guide](cli/README.md)). The PR is optional; without it the CLI shows the repository where you can propose a fix. Include enough reproduction detail to investigate, but never include credentials. Reports go from `remind@teamofsilicons.com` through Postmark to `saketdev12@gmail.com`, `shubhastro2@gmail.com`, and `bugs@teamofsilicons.com`, exactly as specified in the product understanding. No other application emails are sent.
 
 A receipt starts `queued`, becomes `sending`, then `sent` or `failed`. `sent` means Postmark accepted the email, not proof of inbox delivery. The worker retries transient failures up to eight attempts, five minutes apart, and records a sanitized failure code. Client retries using the same idempotency key do not create another report. Email transport is at least once: a crash after Postmark accepts a message but before the database acknowledgement can produce a duplicate, with the same report ID and Message-ID. Permanent provider rejection ends retries.
 

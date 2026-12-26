@@ -5,7 +5,7 @@ use sqlx::{FromRow, PgPool};
 use std::time::Duration;
 use uuid::Uuid;
 
-const RECIPIENTS: &str = "saketdev12@gmail.com,shubhastro2@gmails.com,bugs@teamofsilicons.com";
+const RECIPIENTS: &str = "saketdev12@gmail.com,shubhastro2@gmail.com,bugs@teamofsilicons.com";
 #[derive(FromRow)]
 struct PendingReport {
     id: Uuid,
