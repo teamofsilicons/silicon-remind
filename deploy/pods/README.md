@@ -120,7 +120,5 @@ On GitHub's ARM machines, 26 December 2026. The sizes in [../pod.yaml](../pod.ya
   is due as soon as it starts. It can run there, but its sends fail, and failed reminders in a practice copy mean
   nothing. Every secret is made up in the right format, also the encryption keys, so saved webhook addresses cannot be
   read there.
-- **`silicon-accounts-client` comes from a fixed commit** until version 0.10.0 is published. Put the normal version back
-  into `Cargo.toml` and `crates/client/Cargo.toml` before anything goes to crates.io, which refuses a git address.
 - **The worker needs `REMIND_WORKER_OPERATIONAL_BIND_ADDR=0.0.0.0:8080`** in a pod. Without it, it answers its health
   checks only on its own machine, as on today's server.

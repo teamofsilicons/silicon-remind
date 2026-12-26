@@ -42,4 +42,4 @@ print('Remind documentation HTTP200; verified source {source} and archive {diges
 VERIFY
 '''
 p=base/'remind-docs-install-private.sh';p.write_text(s);p.chmod(0o600)
-subprocess.run(['python3',str(base/'ssm.py'),'i-0546693fac4a32d6d',str(p),str(base/'remind-docs-install-result.json')],check=True)
+subprocess.run(['python3',str(base/'ssm.py'),'INSTANCE_ID',str(p),str(base/'remind-docs-install-result.json')],check=True)

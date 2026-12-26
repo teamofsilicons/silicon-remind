@@ -3,11 +3,11 @@
 Source commit `706fe8e` removes organization-specific browser login and uses
 IAM-selected organization grants with silicon-iam-client 1.4.0.
 
-- Instance: `i-0546693fac4a32d6d`, account `234951665042`, region `us-east-1`.
+- Instance: `INSTANCE_ID`, account `ACCOUNT`, region `us-east-1`.
 - API and worker image:
-  `234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:0e3ceff90919b23ec4279e819a7f282c6d80d5c9ab9f51c790d6b6b32fb5e6fd`.
+  `ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:0e3ceff90919b23ec4279e819a7f282c6d80d5c9ab9f51c790d6b6b32fb5e6fd`.
 - Frontend image:
-  `234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:648eae71f3860603f28c98822848b61cd0401e0191464b23f018a12e2d242072`.
+  `ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:648eae71f3860603f28c98822848b61cd0401e0191464b23f018a12e2d242072`.
 - Backend preflight SSM: `79030097-ee2d-4a90-8ed9-c2dbb75e7e3d`.
 - Backend rollout SSM: `3d636696-370f-47d8-a9da-3d41bffb07be`.
 - Frontend rollout SSM: `eaff7c2c-9d55-4113-ba83-4ca3a60a4ba6`.

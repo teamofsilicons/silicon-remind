@@ -15,9 +15,9 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('image')
-parser.add_argument('--instance', default='i-0546693fac4a32d6d')
+parser.add_argument('--instance', default='INSTANCE_ID')
 parser.add_argument('--runtime-secret',
-                    default='silicon-remind/accounts-production',
+                    default='ACCOUNTS_SECRET_NAME',
                     help='Secrets Manager secret holding REMIND_APP_SECRET')
 args = parser.parse_args()
 aws = ['aws', '--profile', os.environ.get('AWS_PROFILE', 'silicon-production'),

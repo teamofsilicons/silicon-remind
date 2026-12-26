@@ -175,7 +175,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      Name: silicon-remind/runtime-production
+      Name: SECRET_NAME
       Description: Restricted Remind runtime configuration written only by the one-off bootstrap task
       Tags:
       - Key: Service
@@ -310,7 +310,7 @@ Resources:
             - Fn::GetAtt:
               - Database
               - MasterUserSecret.SecretArn
-            - arn:aws:secretsmanager:us-east-1:234951665042:secret:rds!db-c8455cd3-06f4-4e50-9d18-9f1762ce7476-f41TbQ
+            - arn:aws:secretsmanager:us-east-1:ACCOUNT:secret:DATABASE_SECRET
           - Effect: Allow
             Action:
             - secretsmanager:PutSecretValue
@@ -382,7 +382,7 @@ Resources:
             - MasterUserSecret.SecretArn
         - Name: TEST_DB_SECRET_ARN
           Value:
-            Fn::Sub: arn:aws:secretsmanager:us-east-1:234951665042:secret:rds!db-c8455cd3-06f4-4e50-9d18-9f1762ce7476-f41TbQ
+            Fn::Sub: arn:aws:secretsmanager:us-east-1:ACCOUNT:secret:DATABASE_SECRET
         - Name: DB_HOST
           Value:
             Fn::GetAtt:
@@ -390,7 +390,7 @@ Resources:
             - Endpoint.Address
         - Name: TEST_DB_HOST
           Value:
-            Fn::Sub: silicon-remind-testing-production.c61ckewgy7lq.us-east-1.rds.amazonaws.com
+            Fn::Sub: DATABASE_HOST
         - Name: RUNTIME_SECRET_ARN
           Value:
             Ref: RuntimeSecret

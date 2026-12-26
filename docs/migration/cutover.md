@@ -13,9 +13,9 @@ The commands assume a shell with:
 
 ```sh
 export AWS_PROFILE=silicon-production AWS_REGION=us-east-1
-export INSTANCE=i-0546693fac4a32d6d
-export RUNTIME_SECRET=arn:aws:secretsmanager:us-east-1:234951665042:secret:silicon-remind/runtime-production-dbqkfb
-export ECR=234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production
+export INSTANCE=INSTANCE_ID
+export RUNTIME_SECRET=arn:aws:secretsmanager:us-east-1:ACCOUNT:secret:SECRET_NAME
+export ECR=ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production
 export ACCOUNTS=https://accounts.teamofsilicons.com
 read -rs REMIND_APP_SECRET && export REMIND_APP_SECRET   # Remind's app secret at Silicon Accounts; never echo it
 ```
@@ -89,7 +89,7 @@ stops at once) and note that deliveries are already failing against the old serv
 
 ### 1.3 The runtime secret (run at cutover, before the window)
 
-Add the new keys to Secrets Manager `silicon-remind/runtime-production`, keeping every existing field (the IAM-era
+Add the new keys to Secrets Manager `SECRET_NAME`, keeping every existing field (the IAM-era
 keys stay until rollback is no longer wanted; the new service ignores them with one warning each):
 
 ```sh
@@ -210,9 +210,9 @@ cp -p /etc/remind/runtime.env /etc/remind/Caddyfile /usr/local/sbin/remind-start
 ```
 
 Dump both databases after writers stopped (`pg_dump -Fc`, checked with `pg_restore --list`), copy the dumps off the
-host to `s3://silicon-browser-production-234951665042-us-east-1/backups/accounts-cutover-$ts/`, and take RDS snapshots
+host to `s3://BACKUP_BUCKET/backups/accounts-cutover-$ts/`, and take RDS snapshots
 of both instances (`aws rds create-db-snapshot --db-instance-identifier <instance> --db-snapshot-identifier
-<instance>-accounts-cutover-$ts`; the instance names are in `deploy/aws/production.outputs.json`). This is how the
+<instance>-accounts-cutover-$ts`; `aws rds describe-db-instances` shows the instance names). This is how the
 0.4.0 cutover kept a way back ([record](../history/deploy/public-identifiers-live-2026-09-23.md)).
 
 ### 2.2 Migrate (run at cutover)

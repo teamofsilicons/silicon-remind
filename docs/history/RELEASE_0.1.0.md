@@ -5,7 +5,7 @@ fixture precision correction. Runtime code is unchanged by that test-only fix.
 
 ## Public deployment complete
 
-- AWS account 234951665042, region us-east-1, `silicon-remind-production` stack:
+- AWS account ACCOUNT, region us-east-1, `silicon-remind-production` stack:
   initial creation and activation update completed successfully.
 - API and worker Fargate tasks are both RUNNING and HEALTHY. The dedicated ALB
   target is healthy. `/health/ready` returns 200 over publicly trusted HTTPS.
@@ -26,8 +26,8 @@ fixture precision correction. Runtime code is unchanged by that test-only fix.
   precision. All 14 local PostgreSQL tests and strict Clippy passed afterward;
   remote CI subsequently passed (run `34021885902`).
 
-The checked-in production parameters contain immutable runtime/bootstrap image
-digests; production outputs record resource endpoints. Credentials remain in
+The stack's parameters and outputs were checked in at that time and have since been
+removed, because they only named AWS resources. Credentials remain in
 Secrets Manager and ignored protected local files. The temporary local database
 used for earlier manual acceptance was not deployed or imported.
 
