@@ -1,21 +1,44 @@
 name: Pod
 
-# The proof that several copies of Remind can run next to each other. Only for the branch that
-# prepares it: main and pull requests are checked by ci.yml.
+# Builds the image for pods once and runs every backend test against it (deploy/pods/test.sh). Only
+# when something changed that ends up in the image or tests it. The Rust tests are in ci.yml.
 on:
   push:
-    branches: [next/pods]
+    branches: [main, next/pods]
+    paths: &backend
+      - src/**
+      - crates/**
+      - migrations/**
+      - testing/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - rustfmt.toml
+      - openapi.yaml
+      - Dockerfile
+      - .dockerignore
+      - deploy/pods/**
+      - deploy/pod.yaml
+      - deploy/runtime-grants.sql
+      - .github/workflows/pod.yml
+      - "!**/*.md"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: *backend
 
 permissions:
   contents: read
 
 concurrency:
-  group: pod
+  group: pod-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # ci.yml skips drafts, so the branch next/pods runs the Rust tests here. Take this job and the
+  # branch out once its pull request is no longer a draft.
   tests:
     name: Tests
+    if: github.ref == 'refs/heads/next/pods'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     services:
@@ -72,7 +95,8 @@ jobs:
           npm run check --prefix docs-site
 
   image:
-    name: Image and two copies
+    name: Image and backend tests
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
