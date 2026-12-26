@@ -1,4 +1,4 @@
-//! Explicit wire-version selection and durable, environment-scoped lifecycle state.
+//! Explicit wire-version selection and its durable lifecycle state, which holds for test environments too.
 use crate::{
     api::{ApiState, ScopedState},
     error::AppError,
