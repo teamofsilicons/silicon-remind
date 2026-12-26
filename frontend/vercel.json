@@ -4,5 +4,5 @@
   "framework": "nextjs",
   "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "pnpm build",
-  "regions": ["iad1"]
+  "regions": ["bom1"]
 }
