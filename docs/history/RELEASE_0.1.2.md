@@ -36,11 +36,11 @@ verified before publishing; the CLI resolved client 0.1.2 from the registry.
 ## Production backend deployed
 
 The ARM64 runtime image was pushed to ECR and deployed to the existing standalone
-instance `i-0546693fac4a32d6d`, account `234951665042`, region `us-east-1`.
+instance `INSTANCE_ID`, account `ACCOUNT`, region `us-east-1`.
 
 - ECR tag: `silicon-remind-production:release-0.1.2-aws`.
 - API and worker image:
-  `234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:1e2576372b0a912f67e299563fde406409643f7801dcd30e0b8ce1a601cbe73f`.
+  `ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:1e2576372b0a912f67e299563fde406409643f7801dcd30e0b8ce1a601cbe73f`.
 - Preflight SSM command: `91c4bd5e-d03f-48c1-aa05-0869dba18258`.
 - Rollout SSM command: `e9960352-ee44-4a0c-ba26-fd1d75764430`.
 - Previous image:

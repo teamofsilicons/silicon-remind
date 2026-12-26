@@ -9,7 +9,7 @@ address settings of that time, which Remind no longer reads: [.env.example](../.
 ## Accounts deployment on this host
 
 The Accounts API and worker use the database `silicon_remind_accounts` and the
-runtime secret `silicon-remind/accounts-production`. The website connects to
+runtime secret `ACCOUNTS_SECRET_NAME`. The website connects to
 `http://remind-accounts-api:8080/api/v2`. Interfaces connect to
 `https://api.remind.teamofsilicons.com/api/v2`. The hosted testing database was
 retired in October 2026. The Accounts installer omits its old connection string
@@ -24,8 +24,8 @@ flags and verify a due reminder in its owner's Ting inbox. Use the
 The [original parallel rollout](../../docs/migration/parallel-production.md)
 and the sections below describe the older IAM host configuration.
 
-Production Remind ran on one ARM64 `t4g.small` in `vpc-04b23a487cfe0bd8e`, public subnet
-`subnet-07945746462c26b2d`, created by the CloudFormation stack `silicon-remind-standalone`
+Production Remind ran on one ARM64 `t4g.small` in `VPC_ID`, public subnet
+`SUBNET_ID`, created by the CloudFormation stack `silicon-remind-standalone`
 ([standalone.yaml](standalone.yaml)). There is no load balancer: the instance has a public IPv4 address and
 Caddy terminates TLS for three names, all on this host:
 
@@ -38,11 +38,11 @@ Caddy terminates TLS for three names, all on this host:
 The worker (`remind-worker`) has no public route; its operational listener (`:9090`, health and metrics) and the
 API's `/metrics` stay inside the instance. The instance has no SSH key: use SSM Session Manager. Its role can read
 only the runtime secret and pull only the `silicon-remind-production` ECR repository. RDS access is granted to the
-existing security group `sg-0fbecb17f3e0c2521` on port 5432 from the instance's security group.
+existing security group `SECURITY_GROUP_ID` on port 5432 from the instance's security group.
 
 ## Runtime secret
 
-Secrets Manager `silicon-remind/runtime-production` holds the service's configuration. The bootstrap copies only
+Secrets Manager `SECRET_NAME` holds the service's configuration. The bootstrap copies only
 known keys into `/etc/remind/runtime.env` (root, 0600), which the API and worker read. These must be present and
 non-empty:
 
@@ -95,7 +95,7 @@ temporary container with the real runtime configuration (`/health/ready` answers
 ```bash
 AWS_PROFILE=silicon-production AWS_REGION=us-east-1 \
   deploy/aws/deploy-standalone.sh \
-  234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:<backend-digest>
+  ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:<backend-digest>
 ```
 
 The script needs a digest-pinned backend URI. It creates or updates the stack, and prints the instance id, public
@@ -120,7 +120,7 @@ over the private `remind` Docker network (`APP_API_URL=http://remind-accounts-ap
 ```bash
 AWS_PROFILE=silicon-production AWS_REGION=us-east-1 \
   python3 deploy/aws/deploy-web.py \
-  234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:<web-digest> \
+  ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:<web-digest> \
   --instance <InstanceId>
 ```
 

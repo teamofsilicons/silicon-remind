@@ -11,7 +11,7 @@ subscription, encrypted secret, or historical delivery is adopted or rewritten.
 | Production DB | `silicon_remind` | `silicon_remind_accounts` |
 | Testing DB | `silicon_remind_test` | `silicon_remind_accounts_test` |
 | Runtime roles | existing roles | `remind_accounts_runtime`, `remind_accounts_testing` |
-| Secret | `silicon-remind/runtime-production` | `silicon-remind/accounts-production` |
+| Secret | `SECRET_NAME` | `ACCOUNTS_SECRET_NAME` |
 
 The fresh stores have distinct passwords and a fresh encryption keyring. Keep the
 old keyring and all old runtimes unchanged: existing subscriptions continue to

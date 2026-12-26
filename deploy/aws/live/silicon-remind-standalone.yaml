@@ -7,17 +7,17 @@ Description: >-
 Parameters:
   VpcId:
     Type: AWS::EC2::VPC::Id
-    Default: vpc-04b23a487cfe0bd8e
+    Default: VPC_ID
   PublicSubnetId:
     Type: AWS::EC2::Subnet::Id
-    Default: subnet-07945746462c26b2d
+    Default: SUBNET_ID
   DatabaseSecurityGroupId:
     Type: AWS::EC2::SecurityGroup::Id
-    Default: sg-0fbecb17f3e0c2521
+    Default: SECURITY_GROUP_ID
     Description: Existing RDS security group. Port 5432 is allowed only from this instance.
   RuntimeSecretArn:
     Type: String
-    Default: arn:aws:secretsmanager:us-east-1:234951665042:secret:silicon-remind/runtime-production-dbqkfb
+    Default: arn:aws:secretsmanager:us-east-1:ACCOUNT:secret:SECRET_NAME
     NoEcho: true
   BackendImageUri:
     Type: String
@@ -93,7 +93,7 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
       Policies:
-        - {"PolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"secretsmanager:GetSecretValue","Resource":"arn:aws:secretsmanager:us-east-1:234951665042:secret:silicon-remind/accounts-production-Bqi1Le"}]},"PolicyName":"AccountsParallelRuntimeSecret"}
+        - {"PolicyDocument":{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"secretsmanager:GetSecretValue","Resource":"arn:aws:secretsmanager:us-east-1:ACCOUNT:secret:ACCOUNTS_SECRET_NAME"}]},"PolicyName":"AccountsParallelRuntimeSecret"}
         - PolicyName: silicon-remind-ecr-and-runtime-secret
           PolicyDocument:
             Version: '2012-10-17'

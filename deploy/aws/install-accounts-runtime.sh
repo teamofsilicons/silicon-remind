@@ -2,9 +2,9 @@
 # Independent Accounts services only. Caddy and the IAM service stay untouched.
 set -Eeuo pipefail
 image=${1:?Pass the digest-pinned Remind backend image}
-secret_id=${2:-silicon-remind/accounts-production}
-[[ "$image" =~ ^234951665042\.dkr\.ecr\.us-east-1\.amazonaws\.com/silicon-remind-production@sha256:[0-9a-f]{64}$ ]] || exit 2
-aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin 234951665042.dkr.ecr.us-east-1.amazonaws.com >/dev/null
+secret_id=${2:-ACCOUNTS_SECRET_NAME}
+[[ "$image" =~ ^ACCOUNT\.dkr\.ecr\.us-east-1\.amazonaws\.com/silicon-remind-production@sha256:[0-9a-f]{64}$ ]] || exit 2
+aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ACCOUNT.dkr.ecr.us-east-1.amazonaws.com >/dev/null
 docker pull "$image"
 umask 077
 install -d -m 0700 /etc/remind/accounts
