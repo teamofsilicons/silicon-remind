@@ -226,9 +226,9 @@ identity service still present in an environment are ignored, with one warning e
 
 ## Container deployment
 
-The multi-stage [Dockerfile](Dockerfile) builds one non-root image with all three binaries; its default entrypoint is
-`remind-api`. Use `/usr/local/bin/remind-worker` or `/usr/local/bin/remind-migrate` as the entrypoint for the other
-roles.
+The [Dockerfile](Dockerfile) builds two images. `docker build .` makes the small one for pods, with the API and the worker;
+[deploy/pods](deploy/pods/README.md) describes it and tests several copies of it. `docker build --target runtime .` makes
+the one that Compose and today's server use, with all programs in `/usr/local/bin`; its default entrypoint is `remind-api`.
 
 The Compose stack is for local development. A deployment keeps its secrets outside the image, runs the migrator as a
 one-shot release step, exposes only the API publicly, keeps worker port `9090` reachable only from
