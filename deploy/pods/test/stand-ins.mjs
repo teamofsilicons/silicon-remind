@@ -42,9 +42,10 @@ const notFound = [404, { error: { code: "not_found", message: "Not found" } }];
 const from = (request) => request.socket.remoteAddress.replace("::ffff:", "");
 
 /** Notes a ting or webhook, waits as long as asked, and says whether this try should fail. */
-async function record(kind, name, id, request, { delay = 0, fail = 0 } = {}) {
+async function record(kind, name, id, request, body, { delay = 0, fail = 0 } = {}) {
   const earlier = calls.filter((call) => call.kind === kind && call.name === name && call.id === id).length;
-  const call = { kind, name, id, from: from(request), arrived: Date.now(), answered: null, ok: earlier >= fail };
+  const call = { kind, name, id, from: from(request), arrived: Date.now(), answered: null, ok: earlier >= fail,
+    request: { headers: request.headers, body: body.toString() } };
   calls.push(call);
   if (delay) await pause(delay);
   call.answered = Date.now();
@@ -100,7 +101,7 @@ async function answer(request, url, body) {
   if (path === "/v1/subscriptions") return [200, { app_id: json.app_id, for: json.for, active: true }];
   if (path === "/v1/apps/remind/types") return [200, { type: json.type, schema: json.schema }];
   if (path === "/v1/tings") {
-    await record("ting", json.for, json.key, request);
+    await record("ting", json.for, json.key, request, body);
     return [200, { id: randomUUID(), status: "accepted" }];
   }
 
@@ -108,7 +109,7 @@ async function answer(request, url, body) {
   if (path.startsWith("/hook/")) {
     const id = request.headers["webhook-id"];
     const same = id && id === request.headers["idempotency-key"];
-    const ok = await record("hook", path.slice(6), id, request, {
+    const ok = await record("hook", path.slice(6), id, request, body, {
       delay: Number(url.searchParams.get("delay") ?? 0), fail: Number(url.searchParams.get("fail") ?? 0),
     });
     return same ? [ok ? 200 : 503, { ok }] : [400, { error: "webhook-id and idempotency-key differ" }];

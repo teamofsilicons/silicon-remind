@@ -52,4 +52,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build --tag silicon-remind:pod .
-      - run: IMAGE=silicon-remind:pod deploy/pods/two-copies.sh
+      # 0.7.2, which is live: during the update it runs next to the new tables.
+      - uses: actions/checkout@v4
+        with:
+          ref: e3d909d35f18c9718483f268ff513e2d0363fc63
+          path: old
+      - run: docker build --target runtime --tag silicon-remind:old old
+      - run: IMAGE=silicon-remind:pod OLD_IMAGE=silicon-remind:old deploy/pods/two-copies.sh
+      - run: IMAGE=silicon-remind:pod deploy/pods/backend-test.sh
+        if: ${{ !cancelled() }}
