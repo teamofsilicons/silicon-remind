@@ -12,7 +12,7 @@ use sqlx::{Acquire as _, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    domain::CronExpression,
+    domain::{CronExpression, ScheduleValidationError},
     infrastructure::postgres::{
         ActorType, AuditContext, PostgresRepository, RepositoryError, ScheduleRow,
     },
@@ -170,7 +170,12 @@ fn next_after_materialization(
         .map_err(|_| anyhow::anyhow!("stored schedule has an invalid timezone"))?;
     let expression = CronExpression::parse(cron)
         .map_err(|_| anyhow::anyhow!("stored schedule has an invalid cron expression"))?;
-    Ok(Some(expression.next_after(timezone, now)?))
+    match expression.next_after(timezone, now) {
+        Ok(next) => Ok(Some(next)),
+        // This was the last time. The reminder goes out, and is paused afterwards.
+        Err(ScheduleValidationError::NoFutureOccurrence) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[cfg(test)]

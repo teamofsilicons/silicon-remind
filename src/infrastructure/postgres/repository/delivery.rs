@@ -44,6 +44,7 @@ struct MaterializationGeneration {
     scheduled_for: DateTime<Utc>,
     schedule_version: i64,
     schedule_kind: &'static str,
+    last_of_recurring: bool,
 }
 
 impl PostgresRepository {
@@ -100,7 +101,11 @@ impl PostgresRepository {
     /// [`Self::lock_due_schedules`] and advances the schedule atomically.
     ///
     /// For recurring schedules `next_run_at` must be the first occurrence
-    /// strictly after `worker_now`; for one-time schedules it must be `None`.
+    /// strictly after `worker_now`, or `None` when there is none: then the schedule is paused. For
+    /// one-time schedules it must be `None`.
+    ///
+    /// An occurrence that exists already is not created again. That happens when its schedule was
+    /// edited in the same moment in which it came due.
     ///
     /// # Errors
     ///
@@ -153,16 +158,11 @@ impl PostgresRepository {
                 .await?
                 .ok_or(RepositoryError::InvalidState)?
         };
-        if execution.schedule_version != generation.schedule_version
-            || execution.schedule_kind != generation.schedule_kind
-        {
-            return Err(RepositoryError::InvalidState);
-        }
-
         let advanced_version = sqlx::query_scalar::<_, i64>(
             "UPDATE schedules SET \
                  next_run_at = $1, \
-                 status = CASE WHEN schedule_kind = 'one_time' THEN 'completed' ELSE status END, \
+                 status = CASE WHEN schedule_kind = 'one_time' THEN 'completed' \
+                               WHEN $1::timestamptz IS NULL THEN 'paused' ELSE status END, \
                  completed_at = CASE WHEN schedule_kind = 'one_time' THEN $2 \
                                      ELSE completed_at END, \
                  version = version + 1 \
@@ -635,6 +635,18 @@ async fn append_materialization_audits(
         )
         .await?;
     }
+    if generation.last_of_recurring {
+        append_audit(
+            transaction,
+            schedule.org_id.as_deref(),
+            audit,
+            "schedule.status_changed",
+            "schedule",
+            Some(schedule.id.to_string()),
+            json!({"status": "paused", "reason": "no_next_time", "execution_id": execution.id}),
+        )
+        .await?;
+    }
     if generation.schedule_kind == "one_time" {
         append_audit(
             transaction,
@@ -671,10 +683,7 @@ fn materialization_generation(
     }
     let schedule_kind = match schedule.schedule_kind.as_str() {
         "recurring" => {
-            let next = next_run_at.ok_or(RepositoryError::InvalidInput(
-                "a recurring materialization requires its next occurrence",
-            ))?;
-            if next <= worker_now {
+            if next_run_at.is_some_and(|next| next <= worker_now) {
                 return Err(RepositoryError::InvalidInput(
                     "the next recurring occurrence must be after worker time",
                 ));
@@ -697,6 +706,7 @@ fn materialization_generation(
         scheduled_for,
         schedule_version,
         schedule_kind,
+        last_of_recurring: schedule_kind == "recurring" && next_run_at.is_none(),
     })
 }
 

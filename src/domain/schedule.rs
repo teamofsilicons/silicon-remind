@@ -10,6 +10,10 @@ use uuid::Uuid;
 
 /// Maximum UTF-8 size of reminder text accepted by the public contract.
 pub const MAX_TEXT_BYTES: usize = 100_000;
+/// A little less than one search of `cronexpr` covers, so that nothing falls between two of them.
+const FOUR_YEARS: Duration = Duration::days(4 * 365);
+/// 29 February on a certain weekday can be 40 years away.
+const SEARCHES: i32 = 12;
 
 /// Maximum number of reminders accepted by one atomic status change.
 pub const MAX_SCHEDULE_STATUS_BATCH_SIZE: usize = 100;
@@ -695,7 +699,7 @@ pub enum ScheduleValidationError {
 /// # Errors
 ///
 /// Returns [`ScheduleValidationError::NoFutureOccurrence`] when the expression
-/// has no representable occurrence strictly after `after`.
+/// has no representable occurrence strictly after `after`, within [`SEARCHES`] times four years.
 pub fn next_recurring_occurrence(
     expression: &CronExpression,
     timezone: Tz,
@@ -705,10 +709,14 @@ pub fn next_recurring_occurrence(
         .map_err(|error| ScheduleValidationError::InvalidCronExpression {
             reason: error.to_string(),
         })?;
-    let start = after.to_rfc3339();
-    let next = crontab
-        .find_next(start.as_str())
-        .map_err(|_| ScheduleValidationError::NoFutureOccurrence)?;
+    // One search looks four years ahead. A date that also has to be a certain weekday can be
+    // further away, and what was saved must always have its next time worked out.
+    let next = (0..SEARCHES)
+        .find_map(|search| {
+            let start = after.checked_add_signed(FOUR_YEARS * search)?;
+            crontab.find_next(start.to_rfc3339().as_str()).ok()
+        })
+        .ok_or(ScheduleValidationError::NoFutureOccurrence)?;
     let timestamp = next.timestamp();
     let nanosecond = u32::try_from(timestamp.subsec_nanosecond())
         .map_err(|_| ScheduleValidationError::NoFutureOccurrence)?;
@@ -882,6 +890,49 @@ mod tests {
         let validated = one_time_command().validate(now)?;
 
         assert_eq!(validated.next_run_at(), instant(2026, 8, 31, 12, 0)?);
+        Ok(())
+    }
+
+    /// The first is soon, the second one more than four years later.
+    #[test]
+    fn a_date_that_is_also_a_weekday_has_a_next_time_years_later()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (cron, times) in [
+            // 1 January on a Friday
+            ("0 9 */31 1 5", [(2027, 1, 1), (2038, 1, 1), (2044, 1, 1)]),
+            // 1 or 29 December on a Tuesday
+            (
+                "0 9 */28 12 2",
+                [(2026, 12, 29), (2037, 12, 1), (2037, 12, 29)],
+            ),
+            // 29 February on a Sunday, or on any day around the year 2100, which has none
+            (
+                "0 9 29 2 */7",
+                [(2032, 2, 29), (2060, 2, 29), (2088, 2, 29)],
+            ),
+        ] {
+            let expression = CronExpression::parse(cron)?;
+            let mut after = instant(2026, 12, 26, 12, 0)?;
+            for (year, month, day) in times {
+                after = expression.next_after(chrono_tz::UTC, after)?;
+                assert_eq!(after, instant(year, month, day, 9, 0)?, "{cron}");
+            }
+        }
+        let leap = CronExpression::parse("0 9 29 2 */7")?;
+        assert_eq!(
+            leap.next_after(chrono_tz::UTC, instant(2088, 3, 1, 0, 0)?)?,
+            instant(2128, 2, 29, 9, 0)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_date_that_never_comes_has_no_next_time() -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(
+            CronExpression::parse("0 9 30 2 *")?
+                .next_after(chrono_tz::UTC, instant(2026, 12, 26, 12, 0)?),
+            Err(ScheduleValidationError::NoFutureOccurrence)
+        );
         Ok(())
     }
 
