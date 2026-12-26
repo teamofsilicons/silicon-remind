@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   COPIES, assert, call, calls, counts, delivered, event, expect, pause, randomUUID, remind, reminder, run,
-  signIn, silicon, stand, until,
+  signIn, silicon, stand, together, until,
 } from "./client.mjs";
 
 const [ONE, TWO] = COPIES;
@@ -35,6 +35,7 @@ async function prepared(name, hooks, reminders) {
   const token = await signIn(account);
   for (const [hookName, query] of hooks) await subscribe(token, hook(hookName, query));
   const schedules = [];
+  await together(15);
   for (let n = 0; n < reminders; n += 1) {
     schedules.push(await remind(COPIES[n % 2], token, reminder(`${name} ${n}`)));
   }
@@ -80,6 +81,7 @@ await run({
     await stand("forget", {});
     const all = [];
     const hooks = (name) => [[`${name}-1`, ""], [`${name}-2`, "?delay=30"]];
+    await together(30);
     for (let n = 0; n < 10; n += 1) {
       const name = `Many${n}`;
       all.push({ name, ...(await prepared(name, hooks(name), 30)) });
@@ -200,7 +202,8 @@ await run({
   // 5. All copies were removed and new ones started: everything is still there.
   async restarted() {
     const token = await signIn(silicon("Shared"));
-    const list = await expect(200, ONE, "GET", "/api/v2/schedules", { token });
+    // Without the name it lists the reminders of its siblings too.
+    const list = await expect(200, ONE, "GET", "/api/v2/schedules?silicon_id=si:shared", { token });
     assert.equal(list.body.items.length, 1);
     assert.equal(list.body.items[0].text, "one");
     const retry = await signIn(silicon("Retry"));
@@ -260,16 +263,15 @@ await run({
     return `${urls.length} copies`;
   },
 
-  // The version before this one with the new tables: it sends the slow webhooks more than once.
+  // The version before this one with the new tables: it sends the slow webhooks more than once. It does
+  // not stop by itself, so the reminder is deleted at the end: the new copies would finish it.
   async before() {
     await stand("forget", {});
     const hooks = Array.from({ length: 10 }, (_, n) => [`before-${n}`, "?delay=2500"]);
     const { token, schedules } = await prepared("Before", hooks, 1);
-    await settled(11, 100, 30_000);
-    await delivered(TWO, token, schedules, 90);
-    const list = await calls();
-    const twice = [...counts(list)].filter(([, times]) => times > 1).length;
-    assert.ok(twice > 0, "the old version sent everything once too, so test b proves nothing");
-    return `the old version sent ${list.length} times instead of 11, ${twice} of them more than once`;
+    const twice = await until("the old version to send something twice, or test b proves nothing", 150, async () =>
+      [...counts(await calls())].filter(([, times]) => times > 1).length, 1000);
+    await expect(204, ONE, "DELETE", `/api/v2/schedules/${schedules[0].id}`, { token });
+    return `the old version sent ${(await calls()).length} times instead of 11, ${twice} of them more than once`;
   },
 });

@@ -100,8 +100,8 @@ pub async fn authenticate(
     let route = request
         .extensions()
         .get::<MatchedPath>()
-        .map(|path| path.as_str().to_owned())
-        .unwrap_or_default();
+        .map_or("", MatchedPath::as_str)
+        .to_owned();
     let method = request.method().clone();
     let selected = request
         .extensions_mut()

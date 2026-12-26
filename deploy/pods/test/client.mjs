@@ -65,6 +65,12 @@ export async function remind(copy, token, body, options = {}) {
   return (await expect(201, copy, "POST", "/api/v2/schedules", { token, body, ...options, headers })).body;
 }
 
+/** Waits for the next full minute when less than `seconds` are left of this one, so that all reminders made now are due together. */
+export async function together(seconds) {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < seconds * 1000) await pause(left + 100);
+}
+
 /** Sends an event of Silicon Accounts to a copy, signed. */
 export async function event(copy, type, data, { id = randomUUID(), secret } = {}) {
   const { raw, headers } = await stand("event", { event_id: id, type, data, secret });

@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import {
   COPIES, assert, call, calls, counts, delivered, expect, pause, randomUUID, remind, reminder, run, signIn,
-  silicon, stand, until,
+  silicon, stand, together, until,
 } from "./client.mjs";
 
 const [API] = COPIES;
@@ -41,6 +41,7 @@ await run({
   async begin(name) {
     const token = await owner(name);
     const schedules = [];
+    await together(20);
     for (let n = 0; n < REMINDERS; n += 1) schedules.push(await remind(API, token, reminder(`${name} ${n}`)));
     const list = await until("the first sends", 90, async () => {
       const sent = await calls();
@@ -75,7 +76,8 @@ await run({
     const begun = new Set(before.map((one) => one.id));
     const waiting = after.filter((one) => one.kind === "ting" && !begun.has(one.id)).map((one) => one.arrived);
     const rest = after.filter((one) => begun.has(one.id)).map((one) => one.arrived);
-    assert.ok(waiting.length > 0 && Math.min(...waiting) - Number(stopped) < 20_000, "what nobody had begun did not go out at once");
+    assert.ok(waiting.length > 0 && Math.min(...waiting) - Number(stopped) < 20_000,
+      `what nobody had begun did not go out at once: ${waiting.length ? later(Number(stopped), waiting) : "there was nothing"}`);
     if (rest.length) assert.ok(Math.min(...rest) - Number(stopped) < 70_000, "what was begun waited longer than its claim");
     return `${REMINDERS} reminders, ${before.length} sends before and ${after.length} after; ${again.length} came twice. `
       + `What nobody had begun went out ${later(Number(stopped), waiting)} later${rest.length ? `, the rest of what was begun ${later(Number(stopped), rest)} later` : ""}`;

@@ -186,7 +186,7 @@ await run({
     const report = await ways("POST /reports", "/reports", { token: scout, key, body: { message: "Something broke" } }, {
       ok: 202, other: [401, { key: "A".repeat(32) }], wrong: [422, { body: { message: "" } }],
     });
-    await ways("GET /reports/{id}", `/reports/${report.id}`, { token: scout, key }, { ok: 200, check: has(report.id), other: [404, { token: mallory, key: undefined }], wrong: [[400, 422], {}, { path: "/reports/nonsense" }] });
+    await ways("GET /reports/{id}", `/reports/${report.id}`, { token: scout, key }, { ok: 200, check: has(report.id), other: [404, { token: mallory, key: undefined }], wrong: [422, {}, { path: "/reports/nonsense" }] });
 
     await way("POST /testing-environment/cleanings", "without sign-in", 400, "/testing-environment/cleanings");
     await way("POST /testing-environment/cleanings", "somebody else", 401, "/testing-environment/cleanings", { key: "A".repeat(32) });

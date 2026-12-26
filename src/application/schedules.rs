@@ -448,15 +448,11 @@ impl ScheduleService {
                 {
                     uuid = Some(account.uuid);
                 }
-                let keys = uuid
-                    .map(|uuid| {
-                        owners
-                            .iter()
-                            .filter(|(_, owner)| owner.account.uuid == uuid)
-                            .map(|(key, _)| *key)
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let keys = owners
+                    .iter()
+                    .filter(|(_, owner)| Some(&owner.account.uuid) == uuid.as_ref())
+                    .map(|(key, _)| *key)
+                    .collect();
                 Ok((Some(keys), None))
             }
             ReadScope::Everything => {
