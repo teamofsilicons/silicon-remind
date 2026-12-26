@@ -1,7 +1,7 @@
 # Live stack templates
 
 These are the CloudFormation templates AWS holds for Remind's two stacks, read with
-`aws cloudformation get-template` on 2026-12-26 (account `234951665042`, `us-east-1`).
+`aws cloudformation get-template` on 2026-12-26 (account `ACCOUNT`, `us-east-1`).
 Neither matched any version of
 [production.yaml](../production.yaml) or [standalone.yaml](../standalone.yaml) in this repository.
 
@@ -9,6 +9,9 @@ Neither matched any version of
 | --- | --- | --- |
 | [silicon-remind-production.yaml](silicon-remind-production.yaml) | `silicon-remind-production`: the RDS database, its secrets and roles, the ECS cluster and task definitions | 2026-10-30 |
 | [silicon-remind-standalone.yaml](silicon-remind-standalone.yaml) | `silicon-remind-standalone`: the EC2 host that ran the API, worker, web and docs until 2026-12-25 | 2026-10-28 |
+
+Words in capitals, such as `ACCOUNT`, `VPC_ID` or `DATABASE_HOST`, stand in place of the real values, here and in the
+other files of `deploy/aws` and in the old records in `docs`. AWS shows the real ones.
 
 **The host has moved.** The EC2 instance of `silicon-remind-standalone` was terminated on 2026-12-25. The stack still
 exists in AWS, without its instance. Remind's public names now point to another server, which it shares with other

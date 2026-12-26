@@ -12,12 +12,12 @@
 # disabled; its /etc/remind/frontend.env and /var/lib/remind-frontend are left untouched.
 set -Eeuo pipefail
 image=${1:?Pass the digest-pinned web image URI}
-secret_arn=${2:-silicon-remind/accounts-production}
+secret_arn=${2:-ACCOUNTS_SECRET_NAME}
 case "$image" in
-  234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:*) ;;
+  ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:*) ;;
   *) echo 'Expected a digest-pinned Remind ECR image' >&2; exit 2;;
 esac
-aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin 234951665042.dkr.ecr.us-east-1.amazonaws.com >/dev/null
+aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ACCOUNT.dkr.ecr.us-east-1.amazonaws.com >/dev/null
 docker pull "$image"
 # Persist encrypted refresh operations across container replacements.
 install -d -m 0700 -o 1000 -g 1000 /var/lib/remind-browser-sessions

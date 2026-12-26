@@ -7,7 +7,7 @@ UUIDs remain unchanged.
 
 ## Verified runtime
 
-Host: `i-0546693fac4a32d6d` (us-east-1).
+Host: `INSTANCE_ID` (us-east-1).
 
 - API and worker image: `silicon-remind-production@sha256:f1711b968247c5f8696901146bccd1feea4bd89f4d4224419252d045588cdc82`.
 - Frontend image: `silicon-remind-production@sha256:203c9515f85bf6ba3f275d0a6b6bd04c8b11bdda0b9e1be2c76ae7d044b305f4`.
@@ -46,7 +46,7 @@ Recoverable backups remain on the host at
 
 All four recovery files, including the preparation receipt, have verified
 encrypted off-host copies in bucket
-`silicon-browser-production-234951665042-us-east-1`, prefix
+`BACKUP_BUCKET`, prefix
 `backups/public-identifiers-20260923/remind-frozen-1790175843706895243/`.
 The protected `offhost-verified.json` receipt records checksums and object
 version IDs. The frozen encrypted RDS snapshots are available:
@@ -60,7 +60,7 @@ restore; starting an old binary against the converted database is not a rollback
 ## Persistent configuration and browser sessions
 
 Only `REMIND_IAM_APP_ID` changed in `/etc/remind/runtime.env`; every other byte
-was preserved. Secrets Manager `silicon-remind/runtime-production-dbqkfb` now
+was preserved. Secrets Manager `SECRET_NAME` now
 contains `REMIND_IAM_APP_ID=remind`, version
 `9adef876-6fdc-4d4e-b7d0-cc9c5bc30ad7`, with all 12 prior fields preserved.
 The existing startup script received only the two exact backend image-reference

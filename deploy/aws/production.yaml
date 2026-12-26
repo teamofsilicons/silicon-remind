@@ -410,7 +410,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      Name: silicon-remind/runtime-production
+      Name: SECRET_NAME
       Description: Restricted Remind runtime configuration written only by the one-off bootstrap task
       Tags:
       - Key: Service

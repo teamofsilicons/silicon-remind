@@ -6,13 +6,13 @@ Remind client and CLI 0.3.1 are deployed and published from `a37ddc66e2e4f7f7717
 
 ## Deployment
 
-On `i-0546693fac4a32d6d`, the API and worker run:
+On `INSTANCE_ID`, the API and worker run:
 
-`234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:b27174213801bd17e50d84af4c6f19bdb83f9c32cccec2262689da1e2623b03f`
+`ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:b27174213801bd17e50d84af4c6f19bdb83f9c32cccec2262689da1e2623b03f`
 
 The frontend runs:
 
-`234951665042.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:6ba5a43f6de91439567b0edb821e68dff1d57cf9263ad7d5d2ec75db4b10bc77`
+`ACCOUNT.dkr.ecr.us-east-1.amazonaws.com/silicon-remind-production@sha256:6ba5a43f6de91439567b0edb821e68dff1d57cf9263ad7d5d2ec75db4b10bc77`
 
 The backend image was built in ARM64 CI and checked against its archive checksum and exact source label. Frontend assets were built from the isolated release tag and added to the existing immutable runtime; package manifests and lockfile were unchanged. Existing frontend session storage and private key remained mounted at `/sessions` from `/var/lib/remind-frontend/sessions`.
 
