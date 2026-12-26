@@ -14,10 +14,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pod:
-    name: Checks, image and two copies
+  tests:
+    name: Tests
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17-alpine
@@ -44,3 +44,12 @@ jobs:
       - run: cargo test --locked --workspace --all-targets --all-features --no-fail-fast
       - run: python3 deploy/aws/test_bootstrap_grants.py
       - run: python3 scripts/sync-package-docs.py --check
+
+  image:
+    name: Image and two copies
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag silicon-remind:pod .
+      - run: IMAGE=silicon-remind:pod deploy/pods/two-copies.sh

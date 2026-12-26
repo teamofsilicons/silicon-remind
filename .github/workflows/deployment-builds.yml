@@ -31,7 +31,7 @@ jobs:
           labels=(--label "org.opencontainers.image.revision=${GITHUB_SHA}")
           if [ "$IMAGE_KIND" = backend ]; then
             base="silicon-remind-build:${GITHUB_SHA}"
-            docker build --platform linux/arm64 "${labels[@]}" --tag "$base" .
+            docker build --platform linux/arm64 --target runtime "${labels[@]}" --tag "$base" .
             docker build --platform linux/arm64 "${labels[@]}" --file deploy/aws/Dockerfile.runtime --build-arg "BACKEND_IMAGE=$base" --tag "$image" .
           else
             docker build --platform linux/arm64 "${labels[@]}" --file frontend/Dockerfile --tag "$image" frontend

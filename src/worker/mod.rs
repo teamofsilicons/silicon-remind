@@ -135,13 +135,13 @@ pub async fn run(settings: Settings) -> anyhow::Result<()> {
         metrics,
         stopping,
     };
-    serve_worker(
+    Box::pin(serve_worker(
         &runtime,
         operational_listener,
         settings.worker.operational_bind_addr,
         settings.postmark_server_token.clone(),
         settings.server.shutdown_timeout,
-    )
+    ))
     .await
 }
 

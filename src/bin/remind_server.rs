@@ -1,12 +1,7 @@
 //! Silicon Remind's server for pods: the HTTP API and the migration command in one program.
 
-use std::time::Duration;
-
 use clap::{Parser, Subcommand};
 use silicon_remind::commands;
-
-/// New requests are still answered this long after `SIGTERM`, until nobody sends them here.
-const DRAIN: Duration = Duration::from_secs(3);
 
 #[derive(Parser)]
 #[command(name = "server", version)]
@@ -26,7 +21,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Serve => commands::serve(DRAIN).await,
+        Command::Serve => commands::serve_in_pod().await,
         Command::Migrate => commands::migrate(&commands::start_migration()?).await,
     }
 }

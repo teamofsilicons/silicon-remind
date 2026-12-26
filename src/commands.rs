@@ -1,7 +1,7 @@
 //! What the programs in `src/bin` do, so that `remind-server` and the programs the live server
 //! starts today (`remind-api`, `remind-migrate`) stay one and the same.
 
-use std::time::Duration;
+use std::{net::Ipv4Addr, time::Duration};
 
 use crate::{
     api,
@@ -9,6 +9,9 @@ use crate::{
     infrastructure::{postgres, testing::TestEnvironments},
     logging,
 };
+
+/// How long a stopping pod still takes new requests.
+const DRAIN: Duration = Duration::from_secs(3);
 
 /// Loads the settings of the API or the worker and starts logging.
 ///
@@ -28,14 +31,28 @@ pub fn start() -> anyhow::Result<Settings> {
     Ok(settings)
 }
 
-/// Serves the HTTP API until the process is stopped. `drain` is how long new requests are still
-/// answered after that, while traffic moves to another copy.
+/// Serves the HTTP API as today's server starts it, behind its own web server on the same machine.
 ///
 /// # Errors
 ///
 /// Returns settings, startup, server or shutdown-deadline errors.
-pub async fn serve(drain: Duration) -> anyhow::Result<()> {
-    api::serve(start()?, drain).await
+pub async fn serve() -> anyhow::Result<()> {
+    api::serve(start()?, Duration::ZERO).await
+}
+
+/// Serves the HTTP API in a pod: on every network interface unless `REMIND_BIND_ADDR` says
+/// otherwise, and with a few seconds after `SIGTERM` in which new requests are still answered,
+/// until all traffic goes to the other copies.
+///
+/// # Errors
+///
+/// Returns settings, startup, server or shutdown-deadline errors.
+pub async fn serve_in_pod() -> anyhow::Result<()> {
+    let mut settings = start()?;
+    if std::env::var_os("REMIND_BIND_ADDR").is_none() {
+        settings.server.bind_addr = (Ipv4Addr::UNSPECIFIED, 8080).into();
+    }
+    api::serve(settings, DRAIN).await
 }
 
 /// Loads the settings of the migrator and logs to standard error: standard output carries a
