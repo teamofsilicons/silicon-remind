@@ -114,10 +114,9 @@ impl Drop for TestPostgres {
 ///
 /// Returns an error for an unparsable URL.
 pub(crate) fn accounts_settings(url: &str) -> anyhow::Result<crate::config::AccountsSettings> {
-    let url: url::Url = url.parse()?;
     Ok(crate::config::AccountsSettings {
-        url: url.clone(),
-        api_url: url,
+        backend_url: url.parse()?,
+        issuer: Some(url.trim_end_matches('/').to_owned()),
         app_id: "remind".to_owned(),
         app_secret: secrecy::SecretString::from("sa_app_remind_test_secret"),
         webhook_secrets: vec![secrecy::SecretString::from(TEST_WEBHOOK_SECRET)],

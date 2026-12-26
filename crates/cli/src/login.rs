@@ -156,7 +156,7 @@ async fn finish(ctx: &Ctx, sign_in: &SignIn, tokens: Tokens, method: &str) -> an
                     error.code(),
                     error.message()
                 ),
-                "Check that --url / REMIND_URL and --accounts-url / ACCOUNTS_URL name the same Remind deployment, then sign in again.",
+                "Check that --remind-backend-url and --accounts-backend-url (or their environment variables) name the same Remind deployment, then sign in again.",
             )
             .into());
         }
@@ -256,8 +256,8 @@ fn status_json(
         "expires_at": rfc3339(stored.expires_at),
         "refresh_expires_at": stored.refresh_expires_at.map(rfc3339),
         "verified": verified,
-        "url": ctx.url,
-        "accounts_url": stored.accounts_url,
+        "remind_backend_url": ctx.url,
+        "accounts_backend_url": stored.accounts_url,
         "app_id": stored.app_id,
         "method": stored.method,
     });
@@ -425,12 +425,15 @@ pub async fn status(ctx: &Ctx, offline: bool) -> anyhow::Result<u8> {
         );
     }
     let Some((_, stored, fallback)) = ctx.effective(&ctx.snapshot.state) else {
-        let reason = ctx.snapshot.legacy_sign_ins.then(|| {
-            (
+        let reason = if ctx.snapshot.legacy_sign_ins {
+            Some((
                 "sign_in_again",
                 "The sign-in saved by an earlier Remind no longer works; sign in again.".to_owned(),
-            )
-        });
+            ))
+        } else {
+            ctx.signed_in_elsewhere()
+                .map(|message| ("other_accounts", message))
+        };
         return signed_out(ctx, reason);
     };
     if stored.ended(now()) {
@@ -489,7 +492,9 @@ fn remember_profile(ctx: &Ctx, current: &StoredSignIn) {
     let current = current.clone();
     let _ = home.update(move |state| {
         for stored in state.sign_ins.values_mut() {
-            if stored.account.uuid == current.account.uuid {
+            if stored.account.uuid == current.account.uuid
+                && stored.accounts_url == current.accounts_url
+            {
                 stored.account.id.clone_from(&current.account.id);
                 stored
                     .account
@@ -535,6 +540,11 @@ pub async fn logout(ctx: &Ctx) -> anyhow::Result<u8> {
             (
                 "no_test_environment_sign_in",
                 "This test environment has no sign-in of its own; it uses your production sign-in. End that with `remind logout` (without --test).".to_owned(),
+            )
+        } else if let Some(elsewhere) = ctx.signed_in_elsewhere() {
+            (
+                "other_accounts",
+                format!("Nothing was signed out. {elsewhere}"),
             )
         } else {
             (

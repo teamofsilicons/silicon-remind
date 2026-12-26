@@ -18,7 +18,7 @@ import { reads } from "@/lib/remind/queries";
 import { EnvironmentBanner, useAction, useRead, useReaderZone, useRemind } from "./common";
 import styles from "./forms.module.css";
 
-export function Webhooks() {
+export function Webhooks({ tingUrl }: { tingUrl: string }) {
   const { scope, identity, canManage } = useRemind();
   const { act, busy, error } = useAction();
   const [adding, setAdding] = useState(false);
@@ -44,7 +44,7 @@ export function Webhooks() {
               >
                 {ting.data.configured && !ting.data.simulated ? (
                   <>
-                    <ButtonLink href="https://ting.teamofsilicons.com/" target="_blank" rel="noopener" variant="ghost" size="sm">Open Ting</ButtonLink>
+                    <ButtonLink href={tingUrl} target="_blank" rel="noopener" variant="ghost" size="sm">Open Ting</ButtonLink>
                     <Button size="sm" variant={ting.data.registered_at ? "secondary" : "primary"} loading={busy} onClick={() => void act(() => api.put("/ting"), "Ting connected")}>{ting.data.registered_at ? "Reconnect Ting" : "Connect Ting"}</Button>
                   </>
                 ) : null}

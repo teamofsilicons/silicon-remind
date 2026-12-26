@@ -3,15 +3,15 @@
  *
  * Topology: this site is a BFF ("backend for frontend"). The browser only ever talks to this origin; the Next server
  * holds the account's Silicon Accounts tokens in a sealed httpOnly cookie and calls the app's own service itself:
- *   /api/*          → ${APP_API_URL}/* with Authorization: Bearer (app/api/[...path]/route.ts)
- *   /auth/sign-in   → the hosted sign-in on ${ACCOUNTS_URL}/authorize (PKCE S256, state in a sealed cookie)
+ *   /api/*          → Remind's backend, with Authorization: Bearer (app/api/[...path]/route.ts)
+ *   /auth/sign-in   → the sign-in page of Silicon Accounts (PKCE S256, state in a sealed cookie)
  *   /auth/callback  → exchanges the code with the app secret, seals the tokens into the session cookie
  *   /auth/sign-out  → revokes the refresh token and clears the cookie
  * No rewrites and nothing from the environment at build time: every value is read per request (lib/server/env.ts), so
  * one build serves any stack.
  *
  * NEXT_DIST_DIR gives a build its own directory (`.next-<name>`), so the e2e run never shares a build with `next dev`.
- * NEXT_OUTPUT=standalone builds a self-contained server for self-hosting (Vercel needs nothing).
+ * Every build outside Vercel is a self-contained server for self-hosting (Dockerfile); Vercel packs its own functions.
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -48,10 +48,9 @@ function isolatedBuild(dir: string): NextConfig["typescript"] {
 }
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  ...(process.env.VERCEL ? {} : { output: "standalone" as const }),
   distDir,
   ...(distDir === ".next" ? {} : { typescript: isolatedBuild(distDir) }),
-  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
   reactStrictMode: true,
   poweredByHeader: false,
   devIndicators: false,

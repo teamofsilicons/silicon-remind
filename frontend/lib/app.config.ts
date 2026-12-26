@@ -28,10 +28,6 @@ export const appConfig: AppConfig = {
     { href: "/testing", label: "Test environments", icon: FlaskConical },
     { href: "/settings", label: "Settings", icon: Settings2 },
   ],
-  links: {
-    docs: "https://docs.remind.teamofsilicons.com",
-    store: "https://apps.teamofsilicons.com/apps/remind",
-  },
   signIn: { scopes: ["email", "timezone"] },
   api: { telemetryOptOut: "x-remind-telemetry" },
   landing: {

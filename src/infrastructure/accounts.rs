@@ -1,5 +1,8 @@
 //! Silicon Accounts through the official `silicon-accounts-client`.
 //!
+//! Every call goes to the Silicon Accounts backend. The issuer (`iss`) is only a name to
+//! compare: the settings give it, or else the backend's own discovery document does.
+//!
 //! Access tokens are verified locally against a cached JWKS (refetched, at most
 //! every 30 seconds, when a token names an unknown key). Introspection, User
 //! verification proofs, account lookups and user base reads go to Silicon
@@ -66,7 +69,7 @@ impl std::fmt::Debug for AccountsGateway {
         formatter
             .debug_struct("AccountsGateway")
             .field("app_id", &self.inner.app_id)
-            .field("issuer", &self.inner.issuer)
+            .field("backend", &self.inner.backend)
             .finish_non_exhaustive()
     }
 }
@@ -75,9 +78,13 @@ struct Inner {
     client: AccountsClient,
     app_id: String,
     app_secret: SecretString,
-    issuer: String,
-    verify: VerifyOptions,
-    jwks: RwLock<Option<CachedJwks>>,
+    /// The backend's origin, without a trailing slash.
+    backend: String,
+    /// The issuer to require; `None` reads it from the backend.
+    issuer: Option<String>,
+    /// Fetches keys a discovery document lists at another address than the backend's.
+    http: reqwest::Client,
+    trust: RwLock<Option<CachedTrust>>,
     jwks_fetch: Mutex<Option<Instant>>,
     proofs: Mutex<ProofCache>,
     lookups: Mutex<LookupState>,
@@ -88,8 +95,15 @@ struct Inner {
 /// Proof verifications by token digest, with the instant they stop being reused.
 type ProofCache = HashMap<[u8; 32], (Option<Arc<ValidProof>>, Instant)>;
 
-struct CachedJwks {
-    jwks: Arc<Jwks>,
+/// What an access token must match: signed by one of these keys, from this issuer, for Remind.
+struct Trust {
+    jwks: Jwks,
+    issuer: String,
+    verify: VerifyOptions,
+}
+
+struct CachedTrust {
+    trust: Arc<Trust>,
     fetched_at: Instant,
 }
 
@@ -107,25 +121,32 @@ impl AccountsGateway {
     ///
     /// Returns an error when the HTTP client cannot be built for the configured origin.
     pub fn new(settings: &AccountsSettings) -> anyhow::Result<Self> {
+        let backend = settings
+            .backend_url
+            .as_str()
+            .trim_end_matches('/')
+            .to_owned();
+        let http = reqwest::Client::builder()
+            .timeout(settings.request_timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
         let client = AccountsClient::builder()
-            .base_url(settings.api_url.as_str().trim_end_matches('/'))
+            .base_url(&backend)
             .timeout(settings.request_timeout)
             .connect_timeout(settings.request_timeout)
             .user_agent(concat!("silicon-remind/", env!("CARGO_PKG_VERSION")))
             .max_retries(1)
             .build()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
-        let issuer = settings.url.as_str().trim_end_matches('/').to_owned();
-        let mut verify = VerifyOptions::for_app(&settings.app_id).with_issuer(issuer.clone());
-        verify.leeway_seconds = 0;
         Ok(Self {
             inner: Arc::new(Inner {
                 client,
                 app_id: settings.app_id.clone(),
                 app_secret: settings.app_secret.clone(),
-                verify,
-                issuer,
-                jwks: RwLock::new(None),
+                backend,
+                issuer: settings.issuer.clone(),
+                http,
+                trust: RwLock::new(None),
                 jwks_fetch: Mutex::new(None),
                 proofs: Mutex::new(HashMap::new()),
                 lookups: Mutex::new(LookupState::default()),
@@ -141,14 +162,8 @@ impl AccountsGateway {
         &self.inner.app_id
     }
 
-    /// The issuer access tokens must carry (the public Silicon Accounts origin).
-    #[must_use]
-    pub fn issuer(&self) -> &str {
-        &self.inner.issuer
-    }
-
     /// Verifies an access token locally: `EdDSA` signature by a published key,
-    /// `exp`/`nbf`, `aud` = Remind's app id and `iss` = the configured origin. The token
+    /// `exp`/`nbf`, `aud` = Remind's app id and `iss` = the issuer Remind trusts. The token
     /// must name its sign-in (`fid`) and membership (`mid`), which an OIDC ID token does not.
     ///
     /// # Errors
@@ -156,15 +171,15 @@ impl AccountsGateway {
     /// Returns [`AccountsError::Rejected`] with a precise reason for an invalid
     /// token, or [`AccountsError::Unavailable`] when no JWKS could be fetched.
     pub async fn verify_access_token(&self, token: &str) -> Result<Claims, AccountsError> {
-        let jwks = self.jwks(false).await?;
-        match silicon_accounts_client::verify_access_token(&jwks, token, &self.inner.verify) {
+        let trust = self.trust(false).await?;
+        match silicon_accounts_client::verify_access_token(&trust.jwks, token, &trust.verify) {
             Ok(claims) => Ok(claims),
             Err(ClientError::Token(TokenError::UnknownKey { .. })) => {
-                let refreshed = self.jwks(true).await?;
-                silicon_accounts_client::verify_access_token(&refreshed, token, &self.inner.verify)
-                    .map_err(|error| self.rejected(&error))
+                let trust = self.trust(true).await?;
+                silicon_accounts_client::verify_access_token(&trust.jwks, token, &trust.verify)
+                    .map_err(|error| self.rejected(&error, &trust.issuer))
             }
-            Err(error) => Err(self.rejected(&error)),
+            Err(error) => Err(self.rejected(&error, &trust.issuer)),
         }
     }
 
@@ -372,51 +387,104 @@ impl AccountsGateway {
         unavailable(error)
     }
 
-    /// The cached JWKS. `unknown_key` forces a refetch, at most once every 30
+    /// The keys and the issuer, fresh from the backend. With an issuer in the settings only
+    /// the keys are fetched; without one, the backend's discovery document gives both.
+    async fn fetch_trust(&self) -> Result<Trust, AccountsError> {
+        let inner = &self.inner;
+        let (issuer, jwks) = if let Some(issuer) = &inner.issuer {
+            let jwks = inner.client.jwks().await;
+            (issuer.clone(), jwks.map_err(|error| unavailable(&error))?)
+        } else {
+            let discovery = inner
+                .client
+                .oidc_discovery()
+                .await
+                .map_err(|error| unavailable(&error))?;
+            let issuer = discovery.issuer.trim_end_matches('/').to_owned();
+            if issuer.is_empty() {
+                return Err(AccountsError::Unavailable(
+                    "its openid-configuration names no issuer".to_owned(),
+                ));
+            }
+            (issuer, self.discovered_keys(&discovery.jwks_uri).await?)
+        };
+        let mut verify = VerifyOptions::for_app(&inner.app_id).with_issuer(issuer.clone());
+        verify.leeway_seconds = 0;
+        Ok(Trust {
+            jwks,
+            issuer,
+            verify,
+        })
+    }
+
+    /// The keys a discovery document points at: https, or this machine.
+    async fn discovered_keys(&self, jwks_uri: &str) -> Result<Jwks, AccountsError> {
+        if jwks_uri == format!("{}/.well-known/jwks.json", self.inner.backend) {
+            let jwks = self.inner.client.jwks().await;
+            return jwks.map_err(|error| unavailable(&error));
+        }
+        let failed = |reason: String| {
+            AccountsError::Unavailable(format!("its keys at {jwks_uri} cannot be used: {reason}"))
+        };
+        let url = url::Url::parse(jwks_uri).map_err(|_| failed("not a URL".to_owned()))?;
+        if url.scheme() != "https" && !(url.scheme() == "http" && crate::config::is_loopback(&url))
+        {
+            return Err(failed("only https is accepted".to_owned()));
+        }
+        let answer = self.inner.http.get(url).send().await;
+        answer
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|error| failed(error.without_url().to_string()))?
+            .json()
+            .await
+            .map_err(|error| failed(error.without_url().to_string()))
+    }
+
+    /// The cached keys and issuer. `unknown_key` forces a refetch, at most once every 30
     /// seconds (the cold fetch and hourly refreshes do not count), so a flood of
     /// tokens with made-up key ids cannot hammer Silicon Accounts.
-    async fn jwks(&self, unknown_key: bool) -> Result<Arc<Jwks>, AccountsError> {
+    async fn trust(&self, unknown_key: bool) -> Result<Arc<Trust>, AccountsError> {
         if !unknown_key
-            && let Some(cached) = self.inner.jwks.read().await.as_ref()
+            && let Some(cached) = self.inner.trust.read().await.as_ref()
             && cached.fetched_at.elapsed() < JWKS_MAX_AGE
         {
-            return Ok(cached.jwks.clone());
+            return Ok(cached.trust.clone());
         }
         let mut last_forced = self.inner.jwks_fetch.lock().await;
-        if let Some(cached) = self.inner.jwks.read().await.as_ref() {
+        if let Some(cached) = self.inner.trust.read().await.as_ref() {
             let forced_recently =
                 last_forced.is_some_and(|at| at.elapsed() < JWKS_REFETCH_INTERVAL);
             let fresh = cached.fetched_at.elapsed() < JWKS_MAX_AGE;
             if (unknown_key && forced_recently) || (!unknown_key && fresh) {
-                return Ok(cached.jwks.clone());
+                return Ok(cached.trust.clone());
             }
         }
         if unknown_key {
             *last_forced = Some(Instant::now());
         }
-        match self.inner.client.jwks().await {
-            Ok(jwks) => {
-                let jwks = Arc::new(jwks);
-                *self.inner.jwks.write().await = Some(CachedJwks {
-                    jwks: jwks.clone(),
+        match self.fetch_trust().await {
+            Ok(trust) => {
+                let trust = Arc::new(trust);
+                *self.inner.trust.write().await = Some(CachedTrust {
+                    trust: trust.clone(),
                     fetched_at: Instant::now(),
                 });
-                Ok(jwks)
+                Ok(trust)
             }
             Err(error) => {
-                if let Some(cached) = self.inner.jwks.read().await.as_ref() {
+                if let Some(cached) = self.inner.trust.read().await.as_ref() {
                     tracing::warn!(
-                        error.code = error.code(),
+                        %error,
                         "Silicon Accounts JWKS refresh failed; keeping the keys already fetched"
                     );
-                    return Ok(cached.jwks.clone());
+                    return Ok(cached.trust.clone());
                 }
-                Err(unavailable(&error))
+                Err(error)
             }
         }
     }
 
-    fn rejected(&self, error: &ClientError) -> AccountsError {
+    fn rejected(&self, error: &ClientError, issuer: &str) -> AccountsError {
         let ClientError::Token(token) = error else {
             return AccountsError::Rejected {
                 code: "token_invalid",
@@ -434,8 +502,7 @@ impl AccountsGateway {
                 self.inner.app_id
             ),
             TokenError::WrongIssuer { .. } => format!(
-                "The access token was not issued by {}, the Silicon Accounts instance Remind trusts.",
-                self.inner.issuer
+                "The access token was not issued by {issuer}, the Silicon Accounts instance Remind trusts."
             ),
             other => other.message(),
         };

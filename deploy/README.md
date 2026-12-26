@@ -15,6 +15,7 @@ server that no longer exists. Read [docs/deployment.md](../docs/deployment.md) f
 | path | what it is | in use |
 | --- | --- | --- |
 | [aws/live/](aws/live/README.md) | a copy of what runs today: Remind's part of the Caddy file, the systemd services, and the two CloudFormation templates AWS holds | yes, as a record |
+| [aws/Caddyfile.remind-backend](aws/Caddyfile.remind-backend) | the Caddy part for `backend.remind`, for the [move to one backend address](../docs/migration/backend-address.md) | not yet |
 | [runtime-grants.sql](runtime-grants.sql) | gives the running programs their database rights without letting them change the schema | yes, after each migration |
 | [aws/Dockerfile.runtime](aws/Dockerfile.runtime), [aws/Dockerfile.bootstrap](aws/Dockerfile.bootstrap) | images made on top of the main [Dockerfile](../Dockerfile): one adds the database's certificates, the other sets up the databases | the first, for builds |
 | [aws/production.yaml](aws/production.yaml), [aws/bootstrap-task.py](aws/bootstrap-task.py) | another way to run Remind, on Fargate behind a load balancer | no |
@@ -58,7 +59,7 @@ read.
 ## Things that surprise people
 
 - **Do not deploy `production.yaml` over the live stack.** It would create parts again that were removed in October 2026.
-- `remind` and `docs.remind` are DNS aliases of `backend.remind`. That name only answers "gone" today, but removing it
-  takes the website and the docs offline.
+- `remind` and `docs.remind` are DNS aliases of `backend.remind` until they move to Vercel. Removing that name takes the
+  website and the docs offline.
 - Migrations only go forward. Putting an older program back does not undo one.
 - The server is shared with other apps. Remind's repository holds only Remind's part of its settings.

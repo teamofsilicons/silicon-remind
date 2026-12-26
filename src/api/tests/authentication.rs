@@ -258,3 +258,66 @@ async fn api_v1_is_retired_and_v2_is_the_only_contract() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// With only a backend address in the settings, the issuer and the keys come from that
+/// backend's discovery document; the backend's own address is never taken for the issuer.
+#[tokio::test]
+async fn ones_own_accounts_needs_only_its_backend_address() -> anyhow::Result<()> {
+    use crate::infrastructure::accounts::{AccountsError, AccountsGateway};
+    let signer = Signer::new(9, "own-1")?;
+    let backend = wiremock::MockServer::start().await;
+    let elsewhere = wiremock::MockServer::start().await;
+    let issuer = "https://accounts.example";
+    let claims = |iss: &str| {
+        let now = chrono::Utc::now().timestamp();
+        json!({"iss": iss, "sub": "Ada", "aud": "remind", "exp": now + 1800, "iat": now, "nbf": now,
+            "jti": "one", "kind": "carbon", "id": "c:ada", "mid": "remind:Ada", "fid": "family-1", "scope": "profile"})
+    };
+    let gateway = || {
+        let mut settings = crate::test_support::accounts_settings(&backend.uri())?;
+        settings.issuer = None;
+        AccountsGateway::new(&settings)
+    };
+    let keys = ResponseTemplate::new(200).set_body_json(json!({"keys": [signer.jwk()]}));
+    for (jwks_uri, usable) in [
+        (format!("{}/.well-known/jwks.json", backend.uri()), true),
+        (format!("{}/keys", elsewhere.uri()), true),
+        ("http://keys.example/jwks.json".to_owned(), false),
+    ] {
+        backend.reset().await;
+        elsewhere.reset().await;
+        for (server, at) in [(&backend, "/.well-known/jwks.json"), (&elsewhere, "/keys")] {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(keys.clone())
+                .mount(server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/.well-known/openid-configuration"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "issuer": issuer, "jwks_uri": jwks_uri,
+                "authorization_endpoint": format!("{issuer}/authorize"),
+                "token_endpoint": format!("{}/v1/oauth/token", backend.uri()),
+            })))
+            .expect(1)
+            .mount(&backend)
+            .await;
+        let gateway = gateway()?;
+        let good = gateway
+            .verify_access_token(&signer.sign(&claims(issuer))?)
+            .await;
+        if !usable {
+            assert!(matches!(good, Err(AccountsError::Unavailable(_))));
+            continue;
+        }
+        assert_eq!(good?.sub, "Ada", "{jwks_uri}");
+        let from_backend = signer.sign(&claims(&backend.uri()))?;
+        assert!(matches!(
+            gateway.verify_access_token(&from_backend).await,
+            Err(AccountsError::Rejected { code: "token_wrong_issuer", message }) if message.contains(issuer)
+        ));
+        backend.verify().await;
+    }
+    Ok(())
+}

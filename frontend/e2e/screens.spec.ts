@@ -21,7 +21,7 @@ test.beforeAll(async () => {
     ["Drink water", "*/20 * * * *", "Asia/Kolkata"],
     ["Close the books for the month, reconcile every open invoice and send the summary to everyone who asked for it last time", "0 10 1 * *", "Asia/Kolkata"],
   ]) {
-    const response = await fetch(`${process.env.APP_API_URL}/schedules`, {
+    const response = await fetch(`${process.env.SILICON_REMIND_BACKEND_URL}/api/v2/schedules`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${silicon.tokens.access_token}`,

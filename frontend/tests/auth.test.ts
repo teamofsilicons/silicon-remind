@@ -8,6 +8,7 @@ import { POST as refresh } from "../app/auth/refresh/route";
 import { GET as sessionRoute } from "../app/auth/session/route";
 import { GET as signIn } from "../app/auth/sign-in/route";
 import { POST as signOut } from "../app/auth/sign-out/route";
+import { accountsOrigin } from "../lib/server/site";
 import { readPending, sealSession, type StoredSession } from "../lib/server/session";
 import { forgetRefreshes } from "../lib/server/tokens";
 import { json, mockFetch, tokenBody, applyTestEnv } from "./env";
@@ -24,7 +25,7 @@ beforeEach(() => {
 afterEach(() => restore());
 
 async function startSignIn(returnTo = "/settings") {
-  const response = signIn(new NextRequest(`http://127.0.0.1:4260/auth/sign-in?return_to=${encodeURIComponent(returnTo)}&prompt=login`, { headers: { host: "127.0.0.1:4260" } }));
+  const response = await signIn(new NextRequest(`http://127.0.0.1:4260/auth/sign-in?return_to=${encodeURIComponent(returnTo)}&prompt=login`, { headers: { host: "127.0.0.1:4260" } }));
   const location = new URL(response.headers.get("location")!);
   const pending = cookieValue(response.headers.get("set-cookie") ?? "", "remind_signin");
   return { response, location, pending };
@@ -48,13 +49,13 @@ test("starting a sign-in sends the browser to the hosted pages with PKCE S256 an
   assert.ok(!pending.includes(entry!.v), "the verifier is sealed, never readable in the cookie");
 });
 
-test("a sign-in started on another host goes to PUBLIC_URL first (once), and a prefetch starts nothing", () => {
-  const bounced = signIn(new NextRequest("http://localhost:4260/auth/sign-in?return_to=/reminders", { headers: { host: "localhost:4260" } }));
+test("a sign-in started on another host goes to this site's own address first (once), and a prefetch starts nothing", async () => {
+  const bounced = await signIn(new NextRequest("http://localhost:4260/auth/sign-in?return_to=/reminders", { headers: { host: "localhost:4260" } }));
   assert.equal(bounced.status, 307);
   assert.equal(bounced.headers.get("location"), "http://127.0.0.1:4260/auth/sign-in?return_to=%2Freminders&bounced=1");
-  const again = signIn(new NextRequest("http://localhost:4260/auth/sign-in?return_to=/reminders&bounced=1", { headers: { host: "localhost:4260" } }));
+  const again = await signIn(new NextRequest("http://localhost:4260/auth/sign-in?return_to=/reminders&bounced=1", { headers: { host: "localhost:4260" } }));
   assert.equal(again.status, 303, "never a loop");
-  const prefetch = signIn(new NextRequest("http://127.0.0.1:4260/auth/sign-in", { headers: { host: "127.0.0.1:4260", "next-router-prefetch": "1" } }));
+  const prefetch = await signIn(new NextRequest("http://127.0.0.1:4260/auth/sign-in", { headers: { host: "127.0.0.1:4260", "next-router-prefetch": "1" } }));
   assert.equal(prefetch.status, 204);
   assert.equal(prefetch.headers.get("set-cookie"), null);
 });
@@ -127,4 +128,31 @@ test("the session view never shows a token, and the keeper's refresh only acts i
   assert.equal(mock.calls.length, 1);
   assert.match(due.headers.get("set-cookie") ?? "", /^remind_session=v1\./);
   assert.ok(Date.parse((await due.json()).expires_at) > Date.now() + 29 * 60_000);
+});
+
+test("with only a backend address, the sign-in page comes from that backend's discovery document", async () => {
+  const backend = "https://backend.accounts.example";
+  applyTestEnv({ SILICON_ACCOUNTS_URL: undefined, SILICON_ACCOUNTS_BACKEND_URL: backend });
+  const mock = mockFetch(() => json(200, { issuer: "https://accounts.example", authorization_endpoint: "https://accounts.example/authorize", jwks_uri: `${backend}/.well-known/jwks.json` }));
+  restore = mock.restore;
+  for (let round = 0; round < 2; round++) {
+    const { response, location } = await startSignIn();
+    assert.equal(response.status, 303);
+    assert.equal(`${location.origin}${location.pathname}`, "https://accounts.example/authorize");
+    assert.equal(location.searchParams.get("app_id"), "remind");
+  }
+  assert.equal(await accountsOrigin(), "https://accounts.example", "and so does the link to the account");
+  assert.deepEqual(mock.calls.map(call => call.url), [`${backend}/.well-known/openid-configuration`], "read once and kept");
+});
+
+test("a backend that names no safe sign-in page starts no sign-in", async () => {
+  for (const [index, answer] of [json(200, { authorization_endpoint: "http://plain.example/authorize" }), json(503, {})].entries()) {
+    applyTestEnv({ SILICON_ACCOUNTS_URL: undefined, SILICON_ACCOUNTS_BACKEND_URL: `https://backend-${index}.example` });
+    const mock = mockFetch(() => answer);
+    const { response, location } = await startSignIn();
+    mock.restore();
+    assert.equal(response.status, 303);
+    assert.equal(location.href, "http://127.0.0.1:4260/sign-in?error=accounts_unreachable");
+    assert.equal(response.headers.get("set-cookie"), null);
+  }
 });

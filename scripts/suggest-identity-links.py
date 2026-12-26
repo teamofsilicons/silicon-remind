@@ -11,10 +11,9 @@ belongs to an active account of the same kind. Everything else becomes a `# REVI
 an id nobody holds now, a deleted account, another kind, a principal without an id. Comments are ignored by
 link-identities, so the file can be dry-run as it is; a Carbon reviews it before the real run.
 
-Settings: REMIND_APP_SECRET (required), REMIND_APP_ID (default remind), ACCOUNTS_URL (default
-https://accounts.teamofsilicons.com) and ACCOUNTS_API_URL (where to call the API, default ACCOUNTS_URL). It only
-reads from Silicon Accounts and prints nothing secret. Silicon Accounts allows 600 lookups a minute per app; the
-script waits when asked to slow down.
+Settings: REMIND_APP_SECRET (required), REMIND_APP_ID (default remind) and SILICON_ACCOUNTS_BACKEND_URL (where to
+call Silicon Accounts, default https://backend.accounts.teamofsilicons.com). It only reads from Silicon Accounts and
+prints nothing secret. Silicon Accounts allows 600 lookups a minute per app; the script waits when asked to slow down.
 """
 
 import argparse
@@ -146,7 +145,7 @@ def main(argv=None):
     secret = os.environ.get("REMIND_APP_SECRET")
     if not secret:
         raise SystemExit("suggest-identity-links: set REMIND_APP_SECRET (Remind's app secret at Silicon Accounts)")
-    base = os.environ.get("ACCOUNTS_API_URL") or os.environ.get("ACCOUNTS_URL") or "https://accounts.teamofsilicons.com"
+    base = os.environ.get("SILICON_ACCOUNTS_BACKEND_URL") or "https://backend.accounts.teamofsilicons.com"
     source = sys.stdin if args.report == "-" else open(args.report, encoding="utf-8")
     with source:
         text = source.read()

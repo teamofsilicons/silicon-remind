@@ -43,9 +43,9 @@ The tests run against a pretend server on your own computer. They need no networ
 
 ## Settings and addresses
 
-The client reads no environment variables and no files. You pass it the addresses. The defaults are `DEFAULT_URL` in
-[src/client.rs](src/client.rs) (Remind's API) and `DEFAULT_ACCOUNTS_URL` in [src/accounts.rs](src/accounts.rs) (Silicon
-Accounts). Only `https` is accepted, except for your own computer.
+The client reads no environment variables and no files. You pass it the addresses of the Remind backend and the Silicon
+Accounts backend. The defaults are in [src/endpoints.rs](src/endpoints.rs). Only `https` is accepted, except for your own
+computer.
 
 ## Where data is kept
 

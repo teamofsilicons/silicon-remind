@@ -46,7 +46,9 @@ struct WorkerRuntime {
 pub async fn register_ting(settings: &Settings) -> anyhow::Result<()> {
     let gateway = AccountsGateway::new(&settings.accounts)?;
     crate::infrastructure::ting::Ting::configured(settings, gateway)?
-        .ok_or_else(|| anyhow::anyhow!("Set REMIND_TING_URL to register the reminder type"))?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Set SILICON_TING_BACKEND_URL to register the reminder type")
+        })?
         .register_type()
         .await
 }

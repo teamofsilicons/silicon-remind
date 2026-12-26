@@ -53,7 +53,7 @@ test("cookies are httpOnly, SameSite=Lax, named after the app, and __Host- over 
   clearSession(cleared);
   assert.match(cleared.headers.get("set-cookie") ?? "", /remind_session=;.*Max-Age=0/i);
 
-  applyTestEnv({ PUBLIC_URL: "https://remind.example" });
+  applyTestEnv({ SILICON_REMIND_URL: "https://remind.example" });
   try {
     assert.equal(sessionCookieName(), "__Host-remind_session");
     const secure = NextResponse.next();
@@ -95,4 +95,25 @@ test("the account from a token response keeps what the shell shows", () => {
   assert.equal(accountFrom({ uuid: "K1E", kind: "robot", id: "x" }), null);
   assert.equal(accountFrom(null), null);
   assert.equal(accountFrom({ uuid: "K1E", kind: "carbon", id: "c:x", display_name: "  " })?.display_name, "c:x", "a blank name shows the id");
+});
+
+test("a sign-in belongs to the Silicon Accounts that issued it", () => {
+  const jwt = (iss: string) => `eyJ.${Buffer.from(JSON.stringify({ iss })).toString("base64url")}.sig`;
+  const before = (at: string) => seal(session({ at }), "session", SECRET);
+  try {
+    const here = sealSession(session());
+    assert.equal(sessionFromCookie(here)?.rt, "sar_1");
+    applyTestEnv({ SILICON_ACCOUNTS_BACKEND_URL: "https://backend.accounts.example" });
+    assert.equal(sessionFromCookie(here), null, "another backend: signed out, and its tokens go nowhere");
+
+    // Cookies from before sign-ins were kept per backend: the issuer in the token decides.
+    applyTestEnv({ SILICON_ACCOUNTS_URL: undefined, SILICON_ACCOUNTS_BACKEND_URL: undefined });
+    assert.equal(sessionFromCookie(before(jwt("https://accounts.teamofsilicons.com")))?.rt, "sar_1", "today's sign-ins keep working when calls move to backend.accounts");
+    assert.equal(sessionFromCookie(before(jwt("https://accounts.example"))), null);
+    assert.equal(sessionFromCookie(before("not-a-token")), null);
+    applyTestEnv({ SILICON_ACCOUNTS_URL: undefined, SILICON_ACCOUNTS_BACKEND_URL: "https://backend.accounts.example" });
+    assert.equal(sessionFromCookie(before(jwt("https://accounts.teamofsilicons.com"))), null);
+  } finally {
+    applyTestEnv();
+  }
 });

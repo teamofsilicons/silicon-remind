@@ -78,8 +78,7 @@ cp .env.example .env
 
 Replace every `REPLACE_*` value. `REMIND_APP_SECRET` is Remind's app secret at Silicon Accounts, and
 `REMIND_ACCOUNTS_WEBHOOK_SECRET` the `whsec_…` secret shown once when its app webhook is set; for a local Silicon
-Accounts stack, set `ACCOUNTS_URL` (and `ACCOUNTS_API_URL` when the API listens elsewhere) to it. Generate the
-encryption key yourself, for example:
+Accounts stack, set `SILICON_ACCOUNTS_BACKEND_URL` to its backend. Generate the encryption key yourself, for example:
 
 ```sh
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
@@ -198,9 +197,14 @@ Important invariants:
 
 - Remind's app secret, its webhook secrets and every encryption key are secrets; in production they are in settings
   files on the server, never in this repository. The app secret never reaches the CLI or a browser.
-- `ACCOUNTS_URL` is the Silicon Accounts public origin and must equal the issuer of access tokens. Remind verifies
-  access tokens against Silicon Accounts' published keys and asks Silicon Accounts on every request whether the token
-  is still active.
+- Every Team of Silicons address lives in one file per codebase: [src/endpoints.rs](src/endpoints.rs) (server),
+  [crates/client/src/endpoints.rs](crates/client/src/endpoints.rs) (client and CLI),
+  [frontend/lib/endpoints.ts](frontend/lib/endpoints.ts) (website) and
+  [docs-site/endpoints.mjs](docs-site/endpoints.mjs) (docs). Calls go to `backend.<app>`, links to `<app>`, and
+  settings replace every default without a new build (the static docs read theirs when built).
+- The issuer of access tokens (`iss`) is a name, not an address: `https://accounts.teamofsilicons.com` for the hosted
+  Silicon Accounts, never derived from its backend's address. Remind verifies access tokens against Silicon Accounts'
+  published keys and asks Silicon Accounts on every request whether the token is still active.
 - Silicon Accounts delivers account changes to `POST /webhook/`. Remind checks the `X-Accounts-Signature` over the
   exact raw body with each configured secret, refuses deliveries more than five minutes old, and applies each
   `event_id` once.

@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::{Context as _, Result};
-use common::{Home, form, identity, json_error, oauth_error, ok_json, tokens};
+use common::{Home, form, identity, json_error, oauth_error, ok_json, sign_in_slot, tokens};
 use serde_json::{Value, json};
 use std::io::Write as _;
 use std::process::Stdio;
@@ -133,7 +133,7 @@ async fn a_carbon_device_sign_in_waits_through_pending_and_slow_down() -> Result
             .all(|f| f["client_id"] == "remind" && !f.contains_key("client_secret"))
     );
     let state = home.state()?;
-    let saved = &state["sign_ins"][format!("{}#production", remind.uri())];
+    let saved = &state["sign_ins"][sign_in_slot(&remind.uri(), None, &accounts.uri())];
     assert_eq!(saved["refresh_token"], "sar_carbon");
     assert_eq!(saved["accounts_url"], accounts.uri());
     let again = ok_json(
@@ -467,7 +467,7 @@ async fn a_new_token_sign_in_replaces_and_ends_the_previous_one() -> Result<()> 
             .args(["login", "slt_new", "--json"])
             .output()?,
     )?;
-    let saved = &home.state()?["sign_ins"][format!("{}#production", remind.uri())];
+    let saved = &home.state()?["sign_ins"][sign_in_slot(&remind.uri(), None, &accounts.uri())];
     assert_eq!(saved["refresh_token"], "sar_new");
     let revoke = accounts
         .received_requests()
@@ -519,7 +519,7 @@ async fn a_selected_test_environment_signs_in_for_production_unless_named_with_t
     let id = "01992000-0000-7000-8000-000000000004";
     let key = "12345678901234567890123456789012";
     home.write_state(&json!({
-        "version": 2, "url": remind.uri(),
+        "version": 3, "url": remind.uri(),
         "test_keys": {format!("{}#{id}", remind.uri()): key},
         "selected_tests": {remind.uri(): id},
         "test_names": {format!("{}#{id}", remind.uri()): "release-qa"}
@@ -545,10 +545,10 @@ async fn a_selected_test_environment_signs_in_for_production_unless_named_with_t
     assert_eq!(selected["test_environment"], id);
     let state = home.state()?;
     assert_eq!(
-        state["sign_ins"][format!("{}#production", remind.uri())]["refresh_token"],
+        state["sign_ins"][sign_in_slot(&remind.uri(), None, &accounts.uri())]["refresh_token"],
         "sar_1"
     );
-    assert!(state["sign_ins"][format!("{}#{id}", remind.uri())].is_null());
+    assert!(state["sign_ins"][sign_in_slot(&remind.uri(), Some(id), &accounts.uri())].is_null());
     let named = ok_json(
         home.remind(None, Some(&accounts.uri()))
             .args(["--test", id, "login", "slt_two", "--json"])
@@ -557,11 +557,11 @@ async fn a_selected_test_environment_signs_in_for_production_unless_named_with_t
     assert!(named.get("uses_production_sign_in").is_none());
     let state = home.state()?;
     assert_eq!(
-        state["sign_ins"][format!("{}#{id}", remind.uri())]["refresh_token"],
+        state["sign_ins"][sign_in_slot(&remind.uri(), Some(id), &accounts.uri())]["refresh_token"],
         "sar_2"
     );
     assert_eq!(
-        state["sign_ins"][format!("{}#production", remind.uri())]["refresh_token"],
+        state["sign_ins"][sign_in_slot(&remind.uri(), None, &accounts.uri())]["refresh_token"],
         "sar_1"
     );
     let requests = remind.received_requests().await.context("requests")?;

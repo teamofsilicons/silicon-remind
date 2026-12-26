@@ -4,7 +4,7 @@
 mod common;
 
 use anyhow::{Context as _, Result};
-use common::{Home, form, identity, json_error, oauth_error, ok_json, tokens};
+use common::{Home, form, identity, json_error, oauth_error, ok_json, sign_in_slot, tokens};
 use serde_json::json;
 use std::time::Duration;
 use wiremock::{
@@ -50,8 +50,8 @@ async fn empty_list_for(remind: &MockServer, access: &str) {
         .await;
 }
 
-fn saved(home: &Home, remind: &MockServer) -> Result<serde_json::Value> {
-    Ok(home.state()?["sign_ins"][format!("{}#production", remind.uri())].clone())
+fn saved(home: &Home, remind: &MockServer, accounts: &MockServer) -> Result<serde_json::Value> {
+    Ok(home.state()?["sign_ins"][sign_in_slot(&remind.uri(), None, &accounts.uri())].clone())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -76,7 +76,7 @@ async fn a_token_close_to_expiry_is_rotated_once_and_the_new_pair_is_kept() -> R
         )?;
         assert_eq!(page["items"], json!([]));
     }
-    let stored = saved(&home, &remind)?;
+    let stored = saved(&home, &remind, &accounts)?;
     assert_eq!(stored["access_token"], "at-new");
     assert_eq!(stored["refresh_token"], "sar_new");
     let refresh = accounts
@@ -159,7 +159,10 @@ async fn a_rejected_token_is_refreshed_once_and_the_request_retried() -> Result<
             .args(["list", "--json"])
             .output()?,
     )?;
-    assert_eq!(saved(&home, &remind)?["refresh_token"], "sar_new");
+    assert_eq!(
+        saved(&home, &remind, &accounts)?["refresh_token"],
+        "sar_new"
+    );
     Ok(())
 }
 
@@ -231,7 +234,10 @@ async fn an_ended_sign_in_is_removed_and_reported() -> Result<()> {
             .unwrap_or("")
             .contains("remind login")
     );
-    assert!(saved(&home, &remind)?.is_null(), "the dead sign-in is gone");
+    assert!(
+        saved(&home, &remind, &accounts)?.is_null(),
+        "the dead sign-in is gone"
+    );
     let status = ok_json(
         home.remind(Some(&remind.uri()), Some(&accounts.uri()))
             .args(["login", "status", "--json"])
@@ -345,7 +351,7 @@ async fn logout_ends_the_sign_in_at_silicon_accounts_and_forgets_it() -> Result<
     assert_eq!(fields["token_type_hint"], "refresh_token");
     assert_eq!(fields["client_id"], "remind");
     assert!(!fields.contains_key("client_secret"));
-    assert!(saved(&home, &remind)?.is_null());
+    assert!(saved(&home, &remind, &accounts)?.is_null());
     let again = ok_json(
         home.remind(Some(&remind.uri()), Some(&accounts.uri()))
             .args(["logout", "--json"])
@@ -361,24 +367,18 @@ async fn logout_ends_the_sign_in_at_silicon_accounts_and_forgets_it() -> Result<
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn logout_forgets_locally_even_when_silicon_accounts_is_unreachable() -> Result<()> {
     let remind = MockServer::start().await;
+    let unreachable = "http://127.0.0.1:9";
     let home = Home::new()?;
-    home.sign_in(
-        &remind.uri(),
-        "http://127.0.0.1:9",
-        None,
-        "at-1",
-        "sar_1",
-        1500,
-    )?;
+    home.sign_in(&remind.uri(), unreachable, None, "at-1", "sar_1", 1500)?;
     let output = home
-        .remind(Some(&remind.uri()), None)
+        .remind(Some(&remind.uri()), Some(unreachable))
         .args(["logout", "--json"])
         .output()?;
     let out = ok_json(output.clone())?;
     assert_eq!(out["signed_out"], true);
     assert_eq!(out["revoked"], false);
     assert!(String::from_utf8_lossy(&output.stderr).contains("warning"));
-    assert!(saved(&home, &remind)?.is_null());
+    assert_eq!(home.state()?["sign_ins"], json!({}));
     Ok(())
 }
 
@@ -427,7 +427,7 @@ async fn a_test_environment_uses_the_production_sign_in_unless_it_has_its_own() 
     )?;
     assert_eq!(logout["reason"], "no_test_environment_sign_in");
     assert!(
-        saved(&home, &remind)?.is_object(),
+        saved(&home, &remind, &accounts)?.is_object(),
         "the production sign-in stays"
     );
     let missing_key = home
@@ -446,5 +446,94 @@ async fn a_test_environment_uses_the_production_sign_in_unless_it_has_its_own() 
             .unwrap_or("")
             .contains("remind env key")
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_silicon_accounts_needs_its_own_sign_in_and_never_gets_these_tokens() -> Result<()>
+{
+    let (accounts, remind) = servers().await;
+    let other = MockServer::start().await;
+    let home = Home::new()?;
+    home.sign_in(&remind.uri(), &accounts.uri(), None, "at-1", "sar_1", 5)?;
+    let elsewhere = |args: &[&str]| {
+        home.remind(Some(&remind.uri()), Some(&other.uri()))
+            .args(args)
+            .output()
+    };
+    let list = elsewhere(&["list", "--json"])?;
+    assert_eq!(list.status.code(), Some(3));
+    let error = json_error(&list)?;
+    assert_eq!(error["error"]["code"], "not_signed_in");
+    let message = error["error"]["message"].as_str().unwrap_or("").to_owned();
+    assert!(
+        message.contains(&format!("--accounts-backend-url {}", accounts.uri())),
+        "{message}"
+    );
+    let status = ok_json(elsewhere(&["login", "status", "--json"])?)?;
+    assert_eq!(status["authenticated"], false);
+    assert_eq!(status["reason"], "other_accounts");
+    let logout = ok_json(elsewhere(&["logout", "--json"])?)?;
+    assert_eq!(
+        logout,
+        json!({"signed_out": false, "reason": "other_accounts"})
+    );
+    for (name, server) in [
+        ("accounts", &accounts),
+        ("other", &other),
+        ("remind", &remind),
+    ] {
+        let requests = server.received_requests().await.context("requests")?;
+        assert!(requests.is_empty(), "nothing may be sent to {name}");
+    }
+    assert_eq!(saved(&home, &remind, &accounts)?["refresh_token"], "sar_1");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_silicon_accounts_keeps_its_sign_in_side_by_side() -> Result<()> {
+    let (accounts, remind) = servers().await;
+    let other = MockServer::start().await;
+    let home = Home::new()?;
+    home.sign_in(&remind.uri(), &accounts.uri(), None, "at-1", "sar_1", 5)?;
+    home.sign_in(&remind.uri(), &other.uri(), None, "at-2", "sar_2", 5)?;
+    refresh_answers(&accounts, "sar_1", "at-1b", "sar_1b", Duration::ZERO).await;
+    refresh_answers(&other, "sar_2", "at-2b", "sar_2b", Duration::ZERO).await;
+    empty_list_for(&remind, "at-1b").await;
+    empty_list_for(&remind, "at-2b").await;
+    for issuer in [&accounts, &other] {
+        ok_json(
+            home.remind(Some(&remind.uri()), None)
+                .args(["--accounts-backend-url", &issuer.uri(), "list", "--json"])
+                .output()?,
+        )?;
+    }
+    assert_eq!(saved(&home, &remind, &accounts)?["refresh_token"], "sar_1b");
+    assert_eq!(saved(&home, &remind, &other)?["refresh_token"], "sar_2b");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_saved_by_remind_0_7_keeps_working_without_signing_in_again() -> Result<()> {
+    let (accounts, remind) = servers().await;
+    let home = Home::new()?;
+    home.sign_in(&remind.uri(), &accounts.uri(), None, "at-old", "sar_old", 5)?;
+    let stored = saved(&home, &remind, &accounts)?;
+    home.write_state(&json!({
+        "version": 2, "url": remind.uri(), "accounts_url": accounts.uri(),
+        "sign_ins": {format!("{}#production", remind.uri()): stored},
+    }))?;
+    refresh_answers(&accounts, "sar_old", "at-new", "sar_new", Duration::ZERO).await;
+    empty_list_for(&remind, "at-new").await;
+    ok_json(home.remind(None, None).args(["list", "--json"]).output()?)?;
+    let state = home.state()?;
+    assert_eq!(state["version"], 3);
+    assert_eq!(state["url"], remind.uri());
+    assert_eq!(state["accounts_url"], accounts.uri());
+    assert_eq!(
+        saved(&home, &remind, &accounts)?["refresh_token"],
+        "sar_new"
+    );
+    assert_eq!(state["sign_ins"].as_object().map(|all| all.len()), Some(1));
     Ok(())
 }

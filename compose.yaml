@@ -10,7 +10,7 @@ x-remind-service: &remind-service
   environment:
     REMIND_BIND_ADDR: 0.0.0.0:8080
     REMIND_WORKER_OPERATIONAL_BIND_ADDR: 0.0.0.0:9090
-    REMIND_PUBLIC_BASE_URL: http://127.0.0.1:8080
+    SILICON_REMIND_BACKEND_URL: http://127.0.0.1:8080
     REMIND_DATABASE_URL: postgres://remind:local-development-only@postgres:5432/remind
     REMIND_MIGRATOR_DATABASE_URL: postgres://remind:local-development-only@postgres:5432/remind
     REMIND_TEST_DATABASE_URL: postgres://remind:local-development-only@postgres:5432/remind_testing

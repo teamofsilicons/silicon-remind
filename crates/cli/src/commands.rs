@@ -7,7 +7,12 @@ use crate::{
     state::{configure_home, slot},
 };
 use serde_json::{Value, json};
-use silicon_remind_client::{API_VERSION, Client, Secret, models};
+use silicon_remind_client::{
+    API_VERSION, Client, Secret,
+    accounts::SignIn,
+    endpoints::{ACCOUNTS_BACKEND, REMIND_BACKEND, REMIND_DOCS},
+    models,
+};
 use std::io::{IsTerminal as _, Read as _};
 
 /// The `remind accounts --json` object (also printed by the hidden `remind iam --json`).
@@ -15,8 +20,8 @@ pub fn accounts_json(ctx: &Ctx) -> Value {
     json!({
         "app_id": ctx.app_id,
         "client_id": ctx.app_id,
-        "accounts_url": ctx.accounts_url,
-        "api_url": ctx.url,
+        "remind_backend_url": ctx.url,
+        "accounts_backend_url": ctx.accounts_url,
         "version": env!("CARGO_PKG_VERSION"),
         "api_version": API_VERSION,
         "sign_in": {
@@ -24,7 +29,7 @@ pub fn accounts_json(ctx: &Ctx) -> Value {
             "silicon": format!("silicon-accounts login --app {} -q | remind login --slt-stdin", ctx.app_id),
             "status": "remind login status --json",
         },
-        "docs_url": "https://docs.remind.teamofsilicons.com",
+        "docs_url": REMIND_DOCS,
     })
 }
 
@@ -36,7 +41,7 @@ pub fn accounts(ctx: &Ctx) -> anyhow::Result<u8> {
         key_values(&[
             ("app id", ctx.app_id.clone()),
             ("accounts", ctx.accounts_url.clone()),
-            ("remind api", ctx.url.clone()),
+            ("remind", ctx.url.clone()),
             ("version", env!("CARGO_PKG_VERSION").to_owned()),
         ]),
         ctx.app_id
@@ -456,8 +461,8 @@ fn config(ctx: &Ctx, command: &Config) -> anyhow::Result<()> {
                 })
                 .collect();
             ctx.out.result(&json!({
-                "url": ctx.url,
-                "accounts_url": ctx.accounts_url,
+                "remind_backend_url": ctx.url,
+                "accounts_backend_url": ctx.accounts_url,
                 "app_id": ctx.app_id,
                 "home": home.parent().display().to_string(),
                 "state_dir": home.dir().display().to_string(),
@@ -466,21 +471,21 @@ fn config(ctx: &Ctx, command: &Config) -> anyhow::Result<()> {
                 "selected_test_environment": state.selected_tests.get(&ctx.url),
             }))?;
         }
-        Config::SetUrl { service_url } => {
-            let url = Client::new(service_url)?.base_url().to_owned();
-            let saved = url.clone();
+        Config::SetRemindBackendUrl { backend_url } => {
+            let url = Client::new(backend_url)?.base_url().to_owned();
+            let saved = Some(url.clone()).filter(|url| url != REMIND_BACKEND);
             save(ctx, move |state| state.url = saved)?;
-            ctx.out.result(&json!({"url": url}))?;
-            ctx.out.suggest("Sign-ins are kept per Remind origin: run remind login status to see whether you are signed in there.");
+            ctx.out.result(&json!({"remind_backend_url": url}))?;
+            ctx.out.suggest("Sign-ins are kept per Remind backend: run remind login status to see whether you are signed in there.");
         }
-        Config::SetAccountsUrl { accounts_url } => {
-            let url = silicon_remind_client::accounts::SignIn::new(accounts_url, &ctx.app_id)?
+        Config::SetAccountsBackendUrl { backend_url } => {
+            let url = SignIn::new(backend_url, &ctx.app_id)?
                 .accounts_url()
                 .to_owned();
-            let saved = url.clone();
-            save(ctx, move |state| state.accounts_url = Some(saved))?;
-            ctx.out.result(&json!({"accounts_url": url}))?;
-            ctx.out.suggest("Existing sign-ins keep the Silicon Accounts that issued them; new sign-ins use this one.");
+            let saved = Some(url.clone()).filter(|url| url != ACCOUNTS_BACKEND);
+            save(ctx, move |state| state.accounts_url = saved)?;
+            ctx.out.result(&json!({"accounts_backend_url": url}))?;
+            ctx.out.suggest("Each Silicon Accounts has its own sign-in: run remind login status to see whether you are signed in with this one.");
         }
         Config::Home { location } => {
             let location = configure_home(location)?;
@@ -518,7 +523,7 @@ pub fn save(ctx: &Ctx, change: impl FnOnce(&mut crate::state::State)) -> anyhow:
     Ok(())
 }
 
-/// The saved key slot of test environment `id` on this origin.
+/// The saved key slot of test environment `id` on this backend.
 pub fn key_slot(ctx: &Ctx, id: uuid::Uuid) -> String {
     slot(&ctx.url, Some(id))
 }

@@ -284,7 +284,8 @@ def find_packer(explicit):
 def packer(command, arguments, apps_home):
     """Run silicon-apps with an empty home of its own: validate and pack are local and must not see any sign-in."""
     environment = {key: value for key, value in os.environ.items()
-                   if key not in ("APPS_TOKEN", "APPS_URL", "ACCOUNTS_URL", "SILICON_HOME")}
+                   if key not in ("APPS_TOKEN", "APPS_URL", "ACCOUNTS_URL", "SILICON_APPS_BACKEND_URL",
+                                  "SILICON_ACCOUNTS_BACKEND_URL", "SILICON_HOME")}
     environment["SILICON_APPS_NO_DAEMON"] = "1"
     return subprocess.run([command, *arguments, "--home", str(apps_home), "--json"], env=environment,
                           capture_output=True, text=True, timeout=300, check=False)

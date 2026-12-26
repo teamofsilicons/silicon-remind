@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { llmsTxt, robotsTxt, sitemapXml } from "../lib/agent/files";
+import { DEFAULT_LINKS } from "../lib/server/env";
 import { LOGO_MARK } from "../lib/app-logo";
 import { markSvg } from "../lib/brand-svg";
 
@@ -24,11 +25,12 @@ test("the sitemap lists the public pages with their date", () => {
 });
 
 test("llms.txt says what the app is, how a Silicon installs it and signs in, and where the docs are", () => {
-  const text = llmsTxt(ORIGIN);
+  const text = llmsTxt(ORIGIN, DEFAULT_LINKS);
   assert.match(text, /^# Remind\n\n> The right nudge, at the right time\.\n/);
   assert.ok(text.includes("`silicon-apps install remind`"));
   assert.ok(text.includes("`silicon-accounts login --app remind -q | remind login --slt-stdin`"));
   assert.ok(text.includes("- [Docs](https://docs.remind.teamofsilicons.com)"));
+  assert.ok(llmsTxt(ORIGIN, { ...DEFAULT_LINKS, docs: "https://docs.example" }).includes("- [Docs](https://docs.example)"), "the server's settings decide");
   for (const word of ["AI agent", "human", "user account", "organization", " org ", "Honeycomb", "IAM"]) assert.ok(!text.includes(word), `never "${word}"`);
 });
 

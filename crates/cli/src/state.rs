@@ -11,9 +11,15 @@
 //! - A `state.json` from Remind 0.5 or earlier (sign-ins tied to the previous identity
 //!   service) is read without its sign-ins and archived as `state.legacy-<time>.json` on the
 //!   next write; an unreadable `state.json` is moved aside as `state.corrupt-<time>.json`.
+//! - A `state.json` from Remind 0.6 or 0.7 (schema 2) keeps everything: its addresses become
+//!   today's names of the same backends, and the old file is archived the same way.
 use anyhow::{Context as _, bail};
 use serde::{Deserialize, Serialize};
-use silicon_remind_client::{Secret, accounts::SignedInAccount};
+use silicon_remind_client::{
+    Secret,
+    accounts::SignedInAccount,
+    endpoints::{ACCOUNTS_BACKEND, REMIND_BACKEND},
+};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
@@ -23,12 +29,14 @@ use std::{
 use uuid::Uuid;
 
 /// The schema written by this version.
-pub const STATE_VERSION: u32 = 2;
+pub const STATE_VERSION: u32 = 3;
+/// The first schema whose sign-ins are from Silicon Accounts.
+const SILICON_ACCOUNTS_VERSION: u32 = 2;
 
 /// One saved sign-in: Remind's Silicon Accounts tokens for one account.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StoredSignIn {
-    /// The Silicon Accounts origin that issued the tokens (refresh and sign-out go there).
+    /// The Silicon Accounts backend that issued the tokens. They are only ever sent back there.
     pub accounts_url: String,
     /// The app id the tokens were issued to (`remind`).
     pub app_id: String,
@@ -69,22 +77,23 @@ impl StoredSignIn {
 /// Everything in `state.json`.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
-    /// Schema version (2 since Silicon Accounts).
+    /// Schema version (2 since Silicon Accounts, 3 since sign-ins are kept per Accounts).
     #[serde(default)]
     pub version: u32,
-    /// Saved Remind API origin.
-    #[serde(default = "default_url")]
-    pub url: String,
-    /// Saved Silicon Accounts origin; the production one when unset.
+    /// Saved Remind backend; the production one when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Saved Silicon Accounts backend; the production one when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts_url: Option<String>,
-    /// Sign-ins by slot (`<api origin>#production` or `<api origin>#<test environment id>`).
+    /// Sign-ins by [`sign_in_slot`]: one for each Remind backend, environment and Silicon
+    /// Accounts backend.
     #[serde(default)]
     pub sign_ins: BTreeMap<String, StoredSignIn>,
     /// Test environment keys by slot.
     #[serde(default)]
     pub test_keys: BTreeMap<String, Secret>,
-    /// The test environment selected with `remind env use`, by API origin.
+    /// The test environment selected with `remind env use`, by Remind backend.
     #[serde(default)]
     pub selected_tests: BTreeMap<String, Uuid>,
     /// Test environment names by slot, for the footer.
@@ -95,15 +104,11 @@ pub struct State {
     legacy_sessions: Option<serde_json::Value>,
 }
 
-fn default_url() -> String {
-    silicon_remind_client::DEFAULT_URL.to_owned()
-}
-
 impl Default for State {
     fn default() -> Self {
         Self {
             version: STATE_VERSION,
-            url: default_url(),
+            url: None,
             accounts_url: None,
             sign_ins: BTreeMap::new(),
             test_keys: BTreeMap::new(),
@@ -115,16 +120,30 @@ impl Default for State {
 }
 
 impl State {
-    /// Forgets a test environment on this machine: key, name, selection and its own sign-in
-    /// (returned so the caller can end it at Silicon Accounts).
-    pub fn forget_test(&mut self, url: &str, id: Uuid) -> Option<StoredSignIn> {
+    /// Forgets a test environment on this machine: key, name, selection and its own sign-ins
+    /// (returned so the caller can end each at the Silicon Accounts that issued it).
+    pub fn forget_test(&mut self, url: &str, id: Uuid) -> Vec<StoredSignIn> {
         let key = slot(url, Some(id));
         if self.selected_tests.get(url) == Some(&id) {
             self.selected_tests.remove(url);
         }
         self.test_names.remove(&key);
         self.test_keys.remove(&key);
-        self.sign_ins.remove(&key)
+        let any_accounts = format!("{key}#");
+        self.sign_ins
+            .extract_if(.., |slot, _| slot.starts_with(&any_accounts))
+            .map(|(_, stored)| stored)
+            .collect()
+    }
+
+    /// The sign-ins saved for this Remind backend and environment at any Silicon Accounts.
+    pub fn sign_ins_anywhere(&self, url: &str, test: Option<Uuid>) -> Vec<&StoredSignIn> {
+        let any_accounts = format!("{}#", slot(url, test));
+        self.sign_ins
+            .iter()
+            .filter(|(slot, _)| slot.starts_with(&any_accounts))
+            .map(|(_, stored)| stored)
+            .collect()
     }
 }
 
@@ -136,7 +155,7 @@ pub struct Snapshot {
     pub exists: bool,
     /// It holds sign-ins from Remind 0.5 or earlier, which no longer work.
     pub legacy_sign_ins: bool,
-    /// It is from before schema 2.
+    /// It is from before this version's schema.
     pub legacy: bool,
     /// Why it could not be read, when it could not.
     pub unreadable: Option<String>,
@@ -235,7 +254,7 @@ impl Locked {
         self.home.read()
     }
 
-    /// Writes `snapshot.state` atomically as schema 2. A legacy file is first archived and an
+    /// Writes `snapshot.state` atomically in this version's schema. A legacy file is first archived and an
     /// unreadable one moved aside; the returned notices say so.
     pub fn write(&self, snapshot: &Snapshot) -> anyhow::Result<Vec<String>> {
         let path = self.home.state_path();
@@ -292,8 +311,11 @@ fn read_state(path: &Path) -> Snapshot {
                 .legacy_sessions
                 .take()
                 .is_some_and(|sessions| sessions.as_object().is_some_and(|m| !m.is_empty()));
-            if legacy {
+            if state.version < SILICON_ACCOUNTS_VERSION {
                 upgrade_legacy(&mut state);
+            }
+            if legacy {
+                adopt_todays_addresses(&mut state);
             }
             Snapshot {
                 state,
@@ -325,13 +347,97 @@ fn upgrade_legacy(state: &mut State) {
     state.test_names.retain(|key, _| keys.contains_key(key));
 }
 
-/// `<api origin>#production` or `<api origin>#<test environment id>`.
+/// Remind's backend as Remind 0.6 and 0.7 saved it.
+const REMIND_BEFORE_SCHEMA_3: &str = "https://api.remind.teamofsilicons.com";
+/// Silicon Accounts as Remind 0.6 and 0.7 saved it.
+const ACCOUNTS_BEFORE_SCHEMA_3: &str = "https://accounts.teamofsilicons.com";
+
+/// The backend an address in a file from before schema 3 stands for. Only such a file is read
+/// with these; nothing calls an earlier address.
+fn todays(address: &str) -> &str {
+    match address.trim().trim_end_matches('/') {
+        REMIND_BEFORE_SCHEMA_3 => REMIND_BACKEND,
+        ACCOUNTS_BEFORE_SCHEMA_3 => ACCOUNTS_BACKEND,
+        other => other,
+    }
+}
+
+/// Brings a file from before schema 3 to today's names of the hosted backends, and keeps its
+/// sign-ins by the Silicon Accounts that issued them. Nothing is signed out and no test key is
+/// dropped; an address that is not one of ours stays exactly as it was saved.
+fn adopt_todays_addresses(state: &mut State) {
+    let saved = state
+        .url
+        .take()
+        .unwrap_or_else(|| REMIND_BEFORE_SCHEMA_3.to_owned());
+    // The hosted backend had two names. Only the one in use may keep its selected test
+    // environment: a selection left under the other must not come back into force.
+    let hosted = |url: &str| todays(url) == REMIND_BACKEND;
+    let in_use = if hosted(&saved) {
+        saved.trim_end_matches('/')
+    } else {
+        REMIND_BEFORE_SCHEMA_3
+    };
+    state
+        .selected_tests
+        .retain(|url, _| !hosted(url) || url == in_use);
+    state.selected_tests = std::mem::take(&mut state.selected_tests)
+        .into_iter()
+        .map(|(url, id)| (todays(&url).to_owned(), id))
+        .collect();
+    rename_slots(&mut state.test_keys);
+    rename_slots(&mut state.test_names);
+    for (key, mut stored) in std::mem::take(&mut state.sign_ins) {
+        let (url, environment) = split_slot(&key);
+        stored.accounts_url = todays(&stored.accounts_url).to_owned();
+        let key = format!("{}#{environment}#{}", todays(url), stored.accounts_url);
+        let newest = |s: &StoredSignIn| s.refreshed_at.unwrap_or(0).max(s.signed_in_at);
+        match state.sign_ins.get(&key) {
+            Some(other) if newest(other) > newest(&stored) => {}
+            _ => {
+                state.sign_ins.insert(key, stored);
+            }
+        }
+    }
+    state.url = Some(todays(&saved).to_owned()).filter(|url| url != REMIND_BACKEND);
+    state.accounts_url = state
+        .accounts_url
+        .take()
+        .map(|url| todays(&url).to_owned())
+        .filter(|url| url != ACCOUNTS_BACKEND);
+}
+
+/// Renames the hosted backend in `<backend>#<environment>` keys. When both of its names hold
+/// the same environment, the entry under [`REMIND_BEFORE_SCHEMA_3`] is the later one and wins.
+fn rename_slots<T>(entries: &mut BTreeMap<String, T>) {
+    let (later, earlier): (Vec<_>, Vec<_>) = std::mem::take(entries)
+        .into_iter()
+        .partition(|(key, _)| split_slot(key).0 == REMIND_BEFORE_SCHEMA_3);
+    for (key, value) in earlier.into_iter().chain(later) {
+        let (url, environment) = split_slot(&key);
+        entries.insert(format!("{}#{environment}", todays(url)), value);
+    }
+}
+
+/// The backend and the environment of a slot, without what may follow them.
+fn split_slot(key: &str) -> (&str, &str) {
+    let (url, rest) = key.split_once('#').unwrap_or((key, "production"));
+    (url, rest.split('#').next().unwrap_or(rest))
+}
+
+/// `<Remind backend>#production` or `<Remind backend>#<test environment id>`.
 pub fn slot(url: &str, test: Option<Uuid>) -> String {
     format!(
         "{}#{}",
         url.trim_end_matches('/'),
         test.map_or_else(|| "production".into(), |id| id.to_string())
     )
+}
+
+/// [`slot`] plus the Silicon Accounts backend: a sign-in is only ever used with the Silicon
+/// Accounts that issued it, so another one needs a sign-in of its own.
+pub fn sign_in_slot(url: &str, test: Option<Uuid>, accounts: &str) -> String {
+    format!("{}#{}", slot(url, test), accounts.trim_end_matches('/'))
 }
 
 /// Saves `location` (an existing directory) as the home for later invocations.
@@ -473,7 +579,7 @@ mod tests {
         let home = Home::at(temp.path());
         let snapshot = home.read();
         assert!(!snapshot.exists && snapshot.unreadable.is_none());
-        assert_eq!(snapshot.state.url, silicon_remind_client::DEFAULT_URL);
+        assert_eq!(snapshot.state.url, None);
         assert!(!temp.path().join(".remind").exists());
     }
 
@@ -484,9 +590,10 @@ mod tests {
         let temp = tempfile::TempDir::new()?;
         let home = Home::at(temp.path());
         home.update(|state| {
-            state
-                .sign_ins
-                .insert(slot("https://r.example", None), sign_in("a1"));
+            state.sign_ins.insert(
+                sign_in_slot("https://r.example", None, "https://accounts.example"),
+                sign_in("a1"),
+            );
             Ok(())
         })?;
         let mode = |path: &Path| std::fs::metadata(path).map(|m| m.permissions().mode() & 0o777);
@@ -506,7 +613,8 @@ mod tests {
         );
         let saved = home.read();
         assert_eq!(saved.state.version, STATE_VERSION);
-        let stored = &saved.state.sign_ins[&slot("https://r.example/", None)];
+        let stored = &saved.state.sign_ins
+            [&sign_in_slot("https://r.example/", None, "https://accounts.example/")];
         assert_eq!(stored.access_token.expose(), "a1");
         Ok(())
     }
@@ -595,7 +703,7 @@ mod tests {
         let snapshot = home.read();
         assert!(snapshot.legacy && snapshot.legacy_sign_ins && snapshot.unreadable.is_none());
         assert!(snapshot.state.sign_ins.is_empty());
-        assert_eq!(snapshot.state.url, "https://r.example");
+        assert_eq!(snapshot.state.url.as_deref(), Some("https://r.example"));
         assert_eq!(snapshot.state.test_keys.len(), 1);
         assert!(snapshot.state.selected_tests.is_empty());
         assert_eq!(snapshot.state.test_names.len(), 1);
@@ -625,14 +733,149 @@ mod tests {
             .insert(key.clone(), Secret::new("k".repeat(32)));
         state.test_names.insert(key.clone(), "qa".into());
         state.selected_tests.insert("https://r.example".into(), id);
-        state.sign_ins.insert(key, sign_in("env"));
+        for accounts in ["https://accounts.example", "https://other.example"] {
+            state.sign_ins.insert(
+                sign_in_slot("https://r.example", Some(id), accounts),
+                sign_in(accounts),
+            );
+        }
+        let production = sign_in_slot("https://r.example", None, "https://accounts.example");
+        state
+            .sign_ins
+            .insert(production.clone(), sign_in("production"));
         let ended = state.forget_test("https://r.example", id);
-        assert_eq!(
-            ended.map(|s| s.access_token.expose().to_owned()),
-            Some("env".into())
-        );
+        assert_eq!(ended.len(), 2, "its sign-in at every Silicon Accounts ends");
         assert!(state.test_keys.is_empty() && state.test_names.is_empty());
-        assert!(state.selected_tests.is_empty() && state.sign_ins.is_empty());
+        assert!(state.selected_tests.is_empty());
+        assert_eq!(state.sign_ins.keys().collect::<Vec<_>>(), [&production]);
+    }
+
+    const TEST_ID: &str = "01992000-0000-7000-8000-000000000004";
+    const OTHER_ID: &str = "01992000-0000-7000-8000-000000000005";
+
+    fn stored_json(accounts: &str, access: &str, signed_in_at: i64) -> serde_json::Value {
+        serde_json::json!({
+            "accounts_url": accounts, "app_id": "remind", "access_token": access,
+            "refresh_token": format!("sar_{access}"), "expires_at": 2_000_000_000, "scope": "profile",
+            "account": {"uuid": "zQo", "id": "si:scout", "kind": "silicon"},
+            "method": "slt", "signed_in_at": signed_in_at,
+        })
+    }
+
+    #[test]
+    fn schema_2_keeps_every_sign_in_and_test_key_under_todays_addresses() -> anyhow::Result<()> {
+        let temp = tempfile::TempDir::new()?;
+        let home = Home::at(temp.path());
+        std::fs::create_dir_all(home.dir())?;
+        let (api, backend) = ("https://api.remind.teamofsilicons.com", REMIND_BACKEND);
+        let own = "https://remind.example";
+        let old = serde_json::json!({
+            "version": 2, "url": api, "accounts_url": "https://accounts.teamofsilicons.com",
+            "sign_ins": {
+                format!("{api}#production"): stored_json("https://accounts.teamofsilicons.com", "hosted", 20),
+                format!("{api}#{TEST_ID}"): stored_json("https://accounts.teamofsilicons.com", "test", 20),
+                format!("{own}#production"): stored_json("https://accounts.example", "own", 20),
+            },
+            "test_keys": {
+                format!("{api}#{TEST_ID}"): "a".repeat(32),
+                format!("{backend}#{TEST_ID}"): "b".repeat(32),
+                format!("{backend}#{OTHER_ID}"): "c".repeat(32),
+                format!("{own}#{TEST_ID}"): "d".repeat(32),
+            },
+            "selected_tests": {backend: OTHER_ID, own: TEST_ID},
+            "test_names": {format!("{api}#{TEST_ID}"): "qa"},
+        });
+        let bytes = serde_json::to_vec(&old)?;
+        std::fs::write(home.dir().join("state.json"), &bytes)?;
+        let ((), notices) = home.update(|_| Ok(()))?;
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("old file is kept"), "{}", notices[0]);
+        let archived: Vec<_> = std::fs::read_dir(home.dir())?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("state.legacy-"))
+            .collect();
+        assert_eq!(archived.len(), 1);
+        assert_eq!(std::fs::read(archived[0].path())?, bytes);
+
+        let snapshot = home.read();
+        assert!(!snapshot.legacy && !snapshot.legacy_sign_ins);
+        let state = snapshot.state;
+        assert_eq!(
+            (state.url, state.accounts_url),
+            (None, None),
+            "both default"
+        );
+        let id: Uuid = TEST_ID.parse()?;
+        let access = |url: &str, test, accounts: &str| {
+            state
+                .sign_ins
+                .get(&sign_in_slot(url, test, accounts))
+                .map(|s| (s.access_token.expose().to_owned(), s.accounts_url.clone()))
+        };
+        assert_eq!(
+            access(backend, None, ACCOUNTS_BACKEND),
+            Some(("hosted".into(), ACCOUNTS_BACKEND.into()))
+        );
+        assert_eq!(
+            access(backend, Some(id), ACCOUNTS_BACKEND),
+            Some(("test".into(), ACCOUNTS_BACKEND.into()))
+        );
+        assert_eq!(
+            access(own, None, "https://accounts.example"),
+            Some(("own".into(), "https://accounts.example".into())),
+            "somebody else's Accounts keeps its own address"
+        );
+        assert_eq!(state.sign_ins.len(), 3);
+        let key = |url: &str, id: &str| {
+            state
+                .test_keys
+                .get(&format!("{url}#{id}"))
+                .map(|k| k.expose()[..1].to_owned())
+        };
+        assert_eq!(key(backend, TEST_ID).as_deref(), Some("a"), "the later one");
+        assert_eq!(key(backend, OTHER_ID).as_deref(), Some("c"));
+        assert_eq!(key(own, TEST_ID).as_deref(), Some("d"));
+        assert_eq!(state.test_names[&slot(backend, Some(id))], "qa");
+        assert_eq!(
+            state.selected_tests.keys().collect::<Vec<_>>(),
+            [own],
+            "a selection that was not in force does not come back"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_remind_and_this_one_can_take_turns_on_one_file() -> anyhow::Result<()> {
+        let temp = tempfile::TempDir::new()?;
+        let home = Home::at(temp.path());
+        std::fs::create_dir_all(home.dir())?;
+        let api = "https://api.remind.teamofsilicons.com";
+        let ours = sign_in_slot(REMIND_BACKEND, None, ACCOUNTS_BACKEND);
+        // An older remind kept what it did not know and wrote its own sign-in beside it.
+        for (earlier, later, expected) in [(10, 20, "older-remind"), (30, 20, "this-remind")] {
+            let state = serde_json::json!({
+                "version": 2, "url": api, "selected_tests": {api: TEST_ID},
+                "test_keys": {format!("{api}#{TEST_ID}"): "a".repeat(32)},
+                "sign_ins": {
+                    ours.clone(): stored_json(ACCOUNTS_BACKEND, "this-remind", earlier),
+                    format!("{api}#production"):
+                        stored_json("https://accounts.teamofsilicons.com", "older-remind", later),
+                },
+            });
+            std::fs::write(home.dir().join("state.json"), serde_json::to_vec(&state)?)?;
+            let state = home.read().state;
+            assert_eq!(state.sign_ins.len(), 1);
+            assert_eq!(state.sign_ins[&ours].access_token.expose(), expected);
+            assert_eq!(
+                state
+                    .selected_tests
+                    .get(REMIND_BACKEND)
+                    .map(Uuid::to_string),
+                Some(TEST_ID.to_owned()),
+                "the test environment in force stays in force"
+            );
+        }
+        Ok(())
     }
 
     #[test]

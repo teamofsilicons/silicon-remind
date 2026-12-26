@@ -56,17 +56,19 @@ Each database test makes its own database and drops it. Without that variable th
 ## Settings and addresses
 
 Settings are environment variables. [.env.example](../.env.example) lists them all and [config.rs](config.rs) reads and
-checks them; a wrong one stops the program before it does any work. The addresses of Silicon Accounts and Ting are in
-`config.rs` too. The main ones:
+checks them; a wrong one stops the program before it does any work. The default addresses are in
+[endpoints.rs](endpoints.rs), and nowhere else. The main settings:
 
 | setting | what it does |
 | --- | --- |
 | `REMIND_DATABASE_URL`, `REMIND_MIGRATOR_DATABASE_URL` | the database, for the programs and for `remind-migrate` |
 | `REMIND_TEST_DATABASE_URL` | a second database that turns test environments on |
-| `ACCOUNTS_URL`, `ACCOUNTS_API_URL` | Silicon Accounts' public address, which tokens must name, and where to call it |
+| `SILICON_REMIND_BACKEND_URL` | this backend's own public address |
+| `SILICON_ACCOUNTS_BACKEND_URL` | where to call Silicon Accounts. The only one to set for your own Accounts |
+| `SILICON_ACCOUNTS_URL` | the name tokens must carry. Left out for your own Accounts: read from its backend |
 | `REMIND_APP_SECRET`, `REMIND_ACCOUNTS_WEBHOOK_SECRET` | secrets: Remind's own sign-in at Accounts, and the check on its webhook |
 | `REMIND_ENCRYPTION_KEYRING` | secret: the keys that encrypt webhook addresses and test environment keys |
-| `REMIND_TING_URL` | where Ting is. In development, Ting is off without it |
+| `SILICON_TING_BACKEND_URL` | where Ting is. In development, Ting is off without it |
 | `REMIND_PROOF_ISSUERS` | which apps may read for an account with a proof |
 
 ## Where data is kept
@@ -79,6 +81,8 @@ environments live in a separate database, one schema each; the tables that manag
 
 ## Things that surprise people
 
+- The programs do not start while an old setting name (`ACCOUNTS_URL`, `ACCOUNTS_API_URL`, `REMIND_PUBLIC_BASE_URL`,
+  `REMIND_TING_URL`) is set. The message says which name replaces it.
 - If the worker was down when a recurring reminder came due several times, it is sent once and not once per missed time.
 - A receiver can get the same reminder twice, for example when its answer got lost. It should ignore an execution id it
   has seen. If one webhook of a Silicon fails, the retry goes to all of its webhooks.

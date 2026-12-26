@@ -7,6 +7,7 @@ import { SiteFooter } from "@/components/site/site-footer";
 import { SiteHeader } from "@/components/site/site-header";
 import { appConfig } from "@/lib/app.config";
 import { getSession } from "@/lib/server/rsc";
+import { siteLinks } from "@/lib/server/site";
 
 export const metadata: Metadata = { title: { absolute: `Not found · ${appConfig.name}` }, robots: { index: false, follow: true } };
 
@@ -22,7 +23,7 @@ export default async function NotFound() {
           actions={
             <>
               <ButtonLink href={signedIn ? appConfig.home : "/"}>{signedIn ? `Open ${appConfig.name}` : "Go to the home page"}</ButtonLink>
-              <ButtonLink href={appConfig.links.docs} variant="secondary">Read the docs</ButtonLink>
+              <ButtonLink href={siteLinks().docs} variant="secondary">Read the docs</ButtonLink>
             </>
           }
         >

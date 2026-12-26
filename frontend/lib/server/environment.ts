@@ -1,5 +1,5 @@
 import type { NextRequest, NextResponse } from "next/server";
-import { secureCookies } from "./env";
+import { secureCookies, serverEnv } from "./env";
 import { seal, unseal } from "./seal";
 export interface SelectedEnvironment {
   v: 1;
@@ -22,14 +22,18 @@ export function openEnvironment(
   cookie: string | undefined,
   account: string,
 ): SelectedEnvironment | null {
-  const value = unseal<SelectedEnvironment>(cookie, "remind-environment");
-  return value?.v === 1 &&
-    value.account === account &&
-    typeof value.id === "string" &&
-    typeof value.name === "string" &&
-    /^[A-Za-z0-9]{32}$/.test(value.key)
-    ? value
-    : null;
+  const value = unseal<SelectedEnvironment & { backend?: string }>(cookie, "remind-environment");
+  if (
+    value?.v !== 1 ||
+    value.account !== account ||
+    typeof value.id !== "string" ||
+    typeof value.name !== "string" ||
+    !/^[A-Za-z0-9]{32}$/.test(value.key)
+  )
+    return null;
+  // A test key belongs to the Remind backend that made it. Choices live one day, so an unmarked one is a recent one.
+  const { backend, ...choice } = value;
+  return backend === undefined || backend === serverEnv().appApiUrl ? choice : null;
 }
 export function writeEnvironment(
   response: NextResponse,
@@ -37,7 +41,7 @@ export function writeEnvironment(
 ) {
   response.cookies.set(
     environmentCookieName(),
-    value ? seal(value, "remind-environment") : "",
+    value ? seal({ ...value, backend: serverEnv().appApiUrl }, "remind-environment") : "",
     {
       httpOnly: true,
       secure: secureCookies(),

@@ -156,7 +156,8 @@ class Run:
 
     def cli_env(self, home):
         return {"PATH": "/usr/bin:/bin", "HOME": str(home), "SILICON_HOME": str(home),
-                "REMIND_URL": self.cfg.api_url, "ACCOUNTS_URL": self.cfg.accounts_url}
+                "SILICON_REMIND_BACKEND_URL": self.cfg.api_url,
+                "SILICON_ACCOUNTS_BACKEND_URL": self.cfg.accounts_api_url}
 
     def remind_cli(self, home, *args, stdin=None, timeout=90, label=None):
         """Runs `remind` with only PATH, HOME, SILICON_HOME and the two origins. Returns (exit, json|None, out, err)."""

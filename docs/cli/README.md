@@ -39,8 +39,9 @@ remind accounts --json      # no sign-in, no network
 ```
 
 ```json
-{"app_id":"remind","client_id":"remind","accounts_url":"https://accounts.teamofsilicons.com",
- "api_url":"https://api.remind.teamofsilicons.com","version":"0.7.2","api_version":2,
+{"app_id":"remind","client_id":"remind","remind_backend_url":"https://backend.remind.teamofsilicons.com",
+ "accounts_backend_url":"https://backend.accounts.teamofsilicons.com",
+ "version":"0.7.2","api_version":2,
  "sign_in":{"carbon":"remind login","silicon":"silicon-accounts login --app remind -q | remind login --slt-stdin",
  "status":"remind login status --json"},"docs_url":"https://docs.remind.teamofsilicons.com"}
 ```
@@ -178,23 +179,30 @@ naming it. The [testing guide](../testing-environments.md) has the details.
 
 | setting | flag | environment | saved with |
 |---|---|---|---|
-| Remind API origin | `--url` | `REMIND_URL` | `remind config set-url <url>` |
-| Silicon Accounts origin | `--accounts-url` | `ACCOUNTS_URL` | `remind config set-accounts-url <url>` |
+| Remind backend | `--remind-backend-url` | `SILICON_REMIND_BACKEND_URL` | `remind config set-remind-backend-url <url>` |
+| Silicon Accounts backend | `--accounts-backend-url` | `SILICON_ACCOUNTS_BACKEND_URL` | `remind config set-accounts-backend-url <url>` |
 | home | | `SILICON_HOME` | `remind config home <directory>` |
 | app id (development only) | | `REMIND_APP_ID` | |
 
-The defaults are `https://api.remind.teamofsilicons.com` and
-`https://accounts.teamofsilicons.com`. Origins must be https; plain http is accepted only for
-this machine (`localhost`, `127.0.0.1`, `::1`), for local development:
+A flag wins over the environment, the environment over a saved setting, and a saved setting over
+the default. The defaults are `https://backend.remind.teamofsilicons.com` and
+`https://backend.accounts.teamofsilicons.com`. If you run your own Silicon Accounts, its backend
+address is the only one to set. Origins must be https; plain http is accepted only for this machine
+(`localhost`, `127.0.0.1`, `::1`), for local development:
 
 ```sh
-remind config set-url http://127.0.0.1:4181
-remind config set-accounts-url http://localhost:9590
+remind config set-remind-backend-url http://127.0.0.1:4181
+remind config set-accounts-backend-url http://127.0.0.1:9589
 remind health --ready
 ```
 
-A sign-in keeps the Silicon Accounts origin that issued it: refresh and sign-out go there even
-if you change `ACCOUNTS_URL` later.
+Remind 0.7 and earlier used other names, which are gone: `--url`, `--accounts-url`, `REMIND_URL`,
+`ACCOUNTS_URL`, `config set-url` and `config set-accounts-url`. `remind` stops when one of the two
+variables is still set, instead of calling another service than you meant. Settings, sign-ins and test
+environment keys saved by an earlier `remind` carry over.
+
+Sign-ins are kept per Silicon Accounts. After you point `remind` at another one, sign in there; the
+earlier sign-in stays saved for when you return, and its tokens are never sent to the other.
 
 ## Output, errors and exit status
 
@@ -259,8 +267,8 @@ Remind records no telemetry.
 | `test-info`, `clean` | inside a test environment only |
 | `docs [topic]` | offline manuals |
 | `report <message>`, `report-status <id>` | bug reports |
-| `config show\|set-url\|set-accounts-url\|home` | local settings |
+| `config show\|set-remind-backend-url\|set-accounts-backend-url\|home` | local settings |
 | `health` | API liveness; `--ready` checks its database |
 
-Global flags: `--url`, `--accounts-url`, `--test <id>`, `--production`, `--json`,
+Global flags: `--remind-backend-url`, `--accounts-backend-url`, `--test <id>`, `--production`, `--json`,
 `--idempotency-key`, `-h`/`--help`, `-V`/`--version`.

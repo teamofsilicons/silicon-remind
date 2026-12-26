@@ -22,12 +22,11 @@ the site. To change a page, edit `docs/`, not this folder.
 
 ## Run and test it
 
-With Node 22.13 or newer, Python 3 and Rust:
+With Node 22.13 or newer and Python 3:
 
 ```sh
 cd docs-site
 npm ci
-cargo fetch --locked       # the build packs the crates without a network
 npm run build
 npm run check
 python3 -m http.server --directory dist 8000     # look at it on http://127.0.0.1:8000
@@ -37,8 +36,12 @@ GitHub runs the same build and check on every push.
 
 ## Settings and addresses
 
-There are no settings or secrets. The site's own address is `origin` at the top of `build.mjs`, and `check.mjs` names it
-too. The version shown comes from `crates/cli/Cargo.toml` and `openapi.yaml`.
+The addresses are in [endpoints.mjs](endpoints.mjs). `SILICON_REMIND_DOCS_URL` (where the docs are) and
+`SILICON_REMIND_URL` (the "Open Remind" link) replace them when the site is built. There are no secrets. The version shown
+comes from `crates/cli/Cargo.toml` and `openapi.yaml`.
+
+[vercel.json](vercel.json) builds the site on Vercel, with the root directory `docs-site` and "Include source files
+outside of the Root Directory" on.
 
 ## Where data is kept
 
@@ -46,7 +49,7 @@ Only in `dist/`, which is made new each time and is not in Git.
 
 ## Things that surprise people
 
-- Merging does not update the live site. The files are put on the [current server](../deploy/aws/live/README.md) by
-  hand, in `/opt/remind/docs`, and there is no script for it here.
+- Until the [move to Vercel](../docs/migration/backend-address.md), merging does not update the live site: the files are
+  put on the [current server](../deploy/aws/live/README.md) by hand, in `/opt/remind/docs`.
 - A new guide is published by itself, but it shows in the menu only after you add it to `navigation` in `build.mjs`.
 - The CLI and the client carry copies of the guides. Run `python3 scripts/sync-package-docs.py` after editing `docs/`.
