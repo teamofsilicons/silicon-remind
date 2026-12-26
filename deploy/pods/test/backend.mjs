@@ -223,6 +223,7 @@ await run({
 
     await events();
 
+    assert.ok(documented().length >= 30, `only ${documented().length} calls were found in openapi.yaml`);
     for (const operation of documented()) {
       for (const name of WAYS) if (!done.get(operation)?.has(name)) problems.push(`${operation}, ${name}: not tested`);
     }

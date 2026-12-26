@@ -1485,6 +1485,57 @@ mod tests {
         ));
     }
 
+    /// Every pod has the certificates of the databases at this path.
+    #[test]
+    fn production_accepts_the_databases_of_a_pod() -> anyhow::Result<()> {
+        const POD: &str = "?sslmode=verify-full&sslrootcert=/certificates/rds.pem";
+        let address = |database: &str| format!("postgres://remind:remind@db.example/{database}");
+        let mut source = valid_source();
+        for (name, value) in [
+            ("REMIND_ENVIRONMENT", "production".to_owned()),
+            ("REMIND_DATABASE_URL", address("remind") + POD),
+            ("REMIND_TEST_DATABASE_URL", address("remind_testing") + POD),
+            ("REMIND_MIGRATOR_DATABASE_URL", address("remind") + POD),
+            (
+                "REMIND_TEST_MIGRATOR_DATABASE_URL",
+                address("remind_testing") + POD,
+            ),
+            (
+                "REMIND_APP_SECRET",
+                "a-production-accounts-secret-that-is-long-enough".to_owned(),
+            ),
+        ] {
+            source.0.insert(name, value);
+        }
+        let settings = Settings::from_source(&source)?;
+        let migration = MigrationSettings::from_source(&source)?;
+        for database in [
+            Some(settings.database),
+            settings.testing_database,
+            Some(migration.database),
+            migration.testing_database,
+        ] {
+            let options: sqlx::postgres::PgConnectOptions = database
+                .ok_or_else(|| anyhow::anyhow!("a database is missing"))?
+                .url
+                .expose_secret()
+                .parse()?;
+            assert!(matches!(
+                options.get_ssl_mode(),
+                sqlx::postgres::PgSslMode::VerifyFull
+            ));
+        }
+        for name in ["REMIND_DATABASE_URL", "REMIND_TEST_DATABASE_URL"] {
+            let mut unchecked = valid_source();
+            unchecked.0.clone_from(&source.0);
+            unchecked
+                .0
+                .insert(name, address(&name.to_lowercase()) + "?sslmode=require");
+            assert_eq!(rejected(&unchecked).map(|(refused, _)| refused), Some(name));
+        }
+        Ok(())
+    }
+
     #[test]
     fn production_settings_do_not_require_a_hook_service() {
         let mut source = valid_source();

@@ -57,22 +57,11 @@ environment keys, reminders and subscriptions are. This page lists what the swit
 7. Release the client and the CLI, and update whatever else calls `api.remind.teamofsilicons.com`.
 8. Check the website with a browser that was signed in before (it must still be), a new sign-in, `remind login`, an
    updated CLI that was signed in before (it must still be), and a reminder being delivered.
-9. Remind's `accounts` table keeps full links to profile photos. Silicon Accounts moves the uploaded ones to its backend
-   address and tells Remind (`account.updated`), which then reads them again. Check that none is left:
-
-   ```sql
-   SELECT count(*) FROM accounts WHERE starts_with(pfp_url, 'https://accounts.teamofsilicons.com/v1/photos/');
-   ```
-
-   Move any that are:
-
-   ```sql
-   UPDATE accounts
-   SET pfp_url = 'https://backend.accounts.teamofsilicons.com' || substr(pfp_url, length('https://accounts.teamofsilicons.com') + 1)
-   WHERE starts_with(pfp_url, 'https://accounts.teamofsilicons.com/v1/photos/');
-   ```
-10. Only then remove the page blocks from Caddy, disable `remind-web` and remove the DNS record `api.remind`. Keep the
+9. Only then remove the page blocks from Caddy, disable `remind-web` and remove the DNS record `api.remind`. Keep the
    backup of `state.sqlite`.
+
+Saved links to profile photos need no step. Remind keeps them as they are and answers with the photo's new address when
+it reads an old one, so the version before keeps working next to this one.
 
 ## What does not change
 

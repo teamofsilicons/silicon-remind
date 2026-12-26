@@ -31,7 +31,7 @@ jobs:
       # The database tests create and drop one remind_t_<uuid> database each on this server
       # (src/test_support.rs); without REMIND_TEST_POSTGRES_URL they would start a container per test.
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:

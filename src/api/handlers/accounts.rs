@@ -31,7 +31,7 @@ pub async fn me(Extension(actor): Extension<Actor>) -> Response {
             "kind": actor.kind,
             "id": actor.public_id,
             "display_name": actor.display_name,
-            "pfp_url": actor.pfp_url,
+            "pfp_url": crate::endpoints::photo(&actor.pfp_url),
             "custodian": actor.custodian,
             "can_manage_reminders": actor.is_silicon() && actor.can_write(),
             "credential": credential,
@@ -109,7 +109,7 @@ pub async fn silicons(
             uuid: silicon.account.uuid.clone(),
             silicon_id: silicon.account.id.clone(),
             display_name: silicon.display_name.clone(),
-            pfp_url: silicon.pfp_url.clone(),
+            pfp_url: crate::endpoints::photo(&silicon.pfp_url),
             relation: silicon.relation,
             reminder_count: keys.iter().filter_map(|key| counts.get(key)).sum(),
         });

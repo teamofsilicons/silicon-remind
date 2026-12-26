@@ -4,7 +4,7 @@
 //! example `postgres://postgres@127.0.0.1:5460/postgres`), each test receives a
 //! freshly created, uniquely named `remind_t_<uuid>` database that is dropped
 //! again when the handle goes out of scope. Without the variable the tests keep
-//! their original behaviour and start a disposable `postgres:17-alpine`
+//! their original behaviour and start a disposable `postgres:18-alpine`
 //! container through testcontainers (the CI path).
 
 use testcontainers::{ContainerAsync, ImageExt as _, runners::AsyncRunner as _};
@@ -53,7 +53,7 @@ impl TestPostgres {
                 _container: None,
             });
         }
-        let container = Postgres::default().with_tag("17-alpine").start().await?;
+        let container = Postgres::default().with_tag("18-alpine").start().await?;
         let url = format!(
             "postgres://postgres:postgres@{}:{}/postgres",
             container.get_host().await?,

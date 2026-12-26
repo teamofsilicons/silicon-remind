@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -91,6 +91,6 @@ jobs:
           tags: silicon-remind:old
           cache-from: type=gha,scope=old
           cache-to: type=gha,scope=old,mode=max
-      - run: IMAGE=silicon-remind:pod OLD_IMAGE=silicon-remind:old deploy/pods/two-copies.sh
-      - run: IMAGE=silicon-remind:pod deploy/pods/backend-test.sh
-        if: ${{ !cancelled() }}
+      - run: deploy/pods/test.sh silicon-remind:pod
+        env:
+          OLD_IMAGE: silicon-remind:old

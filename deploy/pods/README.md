@@ -23,20 +23,23 @@ kind of message, once per release that changes it.
 
 ## Run the tests
 
-They need `docker`, `bash` and `openssl`. Everything runs in containers of its own network, against small stand-ins for
-Accounts, Ting and webhooks, and is removed at the end.
+They need `docker`, `bash`, `openssl` and a finished image, which GitHub builds (`.github/workflows/pod.yml`). Everything
+runs in containers of its own network with PostgreSQL 18, against small stand-ins for Accounts, Ting and webhooks, and is
+removed at the end. A test only passes when every one of its steps ran.
 
 ```sh
-deploy/pods/two-copies.sh      # two APIs and two workers together, about 10 minutes and the build
-deploy/pods/backend-test.sh    # every API call of openapi.yaml in four ways, and the timed work
-IMAGE=silicon-remind:pod deploy/pods/two-copies.sh        # an image that is already built
-OLD_IMAGE=silicon-remind:old deploy/pods/two-copies.sh    # also: the version before, next to the new tables
+deploy/pods/test.sh IMAGE           # everything: this is what has to pass before anything goes live
+deploy/pods/two-copies.sh IMAGE     # only the two APIs and two workers together
+deploy/pods/backend-test.sh IMAGE   # only every API call of openapi.yaml in four ways, and the timed work
 ```
+
+With `OLD_IMAGE=silicon-remind:old` in front, the version before also runs next to the new tables.
 
 What `two-copies.sh` checks:
 
 | step | what must be true |
 | --- | --- |
+| before the copies start | a database with an unknown certificate is refused; `migrate` works on PostgreSQL 17 and 18, and a second time |
 | `shared` | what one API saves, the other reads at once; the same for a sign-out and for an event that comes twice |
 | `zones` | a reminder at 9 o'clock in New York and Kolkata gets the right time from the image's time zone files |
 | `many` | 300 reminders due at once: Ting and each of two webhooks get every one exactly once, from both workers |
@@ -56,16 +59,17 @@ Remind has no live connections, so that point of the standard is left out.
   when test environments are used, at most 9 to the test database: 3 that watch over the environments and 2 for each of
   up to 3 open ones. That makes 14 for one copy at most. The numbers are in
   [testing.rs](../../src/infrastructure/testing.rs).
-- **The certificate of the database.** In production the database address must ask for a checked certificate
-  (`sslmode=verify-full`). The image has the authorities of Amazon's databases at
-  `/opt/silicon-remind/aws-rds-global-bundle.pem`, the same path as on today's server, so the addresses can stay as they are.
+- **The certificate of the database.** Every pod has Amazon's certificates at `/certificates/rds.pem`, so the image has
+  none of its own. All four database addresses end with `?sslmode=verify-full&sslrootcert=/certificates/rds.pem`. In
+  production Remind does not start with an address that leaves the certificate unchecked.
 - **Database users.** The programs use `remind_runtime`, which cannot change tables, and `remind_testing` for the test
   database, which it owns. The migrator owns the main tables. [runtime-grants.sql](../runtime-grants.sql) gives
   `remind_runtime` its rights, for tables that come later too.
 - **The encryption keys must move unchanged.** Without the same `REMIND_ENCRYPTION_KEYRING`, saved webhook addresses and
   the keys of test environments cannot be read any more.
-- **A practice copy must not reach anybody.** As soon as a worker starts, it sends what is due to Ting and webhooks and
-  mails waiting bug reports. Give it stand-ins, or no way out.
+- **Practice with a copy of live data runs with 0 workers.** As soon as a worker starts, it sends what is due to Ting and
+  webhooks: real people and Silicons would get their reminders a second time. The harmless value for
+  `REMIND_POSTMARK_SERVER_TOKEN` (`practice_stand_ins`) only stops the mails with bug reports.
 - **`silicon-accounts-client` comes from a fixed commit** until version 0.10.0 is published. Put the normal version back
   into `Cargo.toml` and `crates/client/Cargo.toml` before anything goes to crates.io, which refuses a git address.
 - **The worker needs `REMIND_WORKER_OPERATIONAL_BIND_ADDR=0.0.0.0:8080`** in a pod. Without it, it answers its health

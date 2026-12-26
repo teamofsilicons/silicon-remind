@@ -31,7 +31,7 @@ x-remind-service: &remind-service
 
 services:
   postgres:
-    image: postgres:16-bookworm
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: remind
       POSTGRES_USER: remind
@@ -40,7 +40,7 @@ services:
     ports:
       - 127.0.0.1:5432:5432
     volumes:
-      - remind-postgres:/var/lib/postgresql/data
+      - remind-postgres-18:/var/lib/postgresql
       - ./testing/init-database.sql:/docker-entrypoint-initdb.d/02-remind-testing.sql:ro
     healthcheck:
       test: [CMD-SHELL, pg_isready -U remind -d remind]
@@ -84,4 +84,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  remind-postgres:
+  remind-postgres-18:

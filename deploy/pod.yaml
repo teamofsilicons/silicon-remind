@@ -27,6 +27,7 @@ env:
   REMIND_ENCRYPTION_CURRENT_VERSION: Which key of the keyring encrypts new values
   REMIND_DATABASE_MAX_CONNECTIONS: Connections of one copy to the main database, 5 by default
   REMIND_LOG_FILTER: How much is logged
+  REMIND_WORKER_OPERATIONAL_BIND_ADDR: Always 0.0.0.0:8080 in a pod. Only the worker reads it; without it, it answers on 127.0.0.1:9090
 
 secrets:
   - REMIND_DATABASE_URL
@@ -52,6 +53,10 @@ optional:
   - REMIND_TEST_DATABASE_URL
   - REMIND_POSTMARK_SERVER_TOKEN
 
+# With a wrong token the mail service refuses the bug reports, so nobody gets a mail. This does not
+# stop reminders: with a copy of live data, practice runs with 0 workers (deploy/pods/README.md).
+practice_stand_ins: [REMIND_POSTMARK_SERVER_TOKEN]
+
 calls: [accounts, ting]
 size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi }
 scale: { min: 1, max: 6, cpu_percent: 70 }
@@ -63,8 +68,6 @@ workers:
     size: { cpu: 50m, memory: 64Mi, memory_limit: 256Mi }
     scale: { min: 2, max: 3, cpu_percent: 70 }
     health: true
-    env:
-      REMIND_WORKER_OPERATIONAL_BIND_ADDR: Always 0.0.0.0:8080 in a pod. Without it, the worker answers on 127.0.0.1:9090
 
 live_connections: false
 jobs: []

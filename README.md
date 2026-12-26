@@ -102,6 +102,9 @@ Then start the API and worker profiles:
 docker compose --profile api --profile worker up --build
 ```
 
+PostgreSQL is version 18, in a new Compose volume `remind-postgres-18`. A local volume from before (`remind-postgres`,
+version 16) cannot be reused: Compose leaves it alone, and `docker volume ls` finds it.
+
 A new Compose volume initialises both `remind` and `remind_testing`. For an existing volume, create the latter first:
 `docker compose exec postgres createdb -U remind remind_testing`.
 
