@@ -75,7 +75,7 @@ Build the ARM64 image, then wrap it with [Dockerfile.runtime](Dockerfile.runtime
 the AWS RDS CA bundle that the production database URLs need; the base image alone cannot connect to RDS.
 
 ```bash
-docker build --platform linux/arm64 --target runtime -t silicon-remind:release .
+docker build --platform linux/arm64 --target runtime --build-arg DEBIAN=bookworm -t silicon-remind:release .
 docker build --platform linux/arm64 -f deploy/aws/Dockerfile.runtime \
   --build-arg BACKEND_IMAGE=silicon-remind:release \
   -t <ecr-repository>:<release-tag> .
