@@ -156,9 +156,11 @@ await run({
     return `${MANY} reminders`;
   },
   async all(start) {
-    await until(`${MANY} tings and webhooks`, 300, async () => counts(await calls()).size >= 2 * MANY, 1000);
+    // Without the reminders of the step before, whose next normal time can come meanwhile.
+    const many = async () => (await calls()).filter((one) => one.name === "Many");
+    await until(`${MANY} tings and webhooks`, 300, async () => counts(await many()).size >= 2 * MANY, 1000);
     await pause(5000);
-    const list = await calls();
+    const list = await many();
     assert.equal(list.length, 2 * MANY, "something came twice");
     for (const kind of ["ting", "hook"]) {
       const texts = list.filter((one) => one.kind === kind).map((one) => {

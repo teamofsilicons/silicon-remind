@@ -37,7 +37,10 @@ step break crowd
 change crowd
 start=$(now)
 worker 1
+( while [ ! -e "$WORK/enough" ]; do docker stats --no-stream --format '{{.MemUsage}}' "$RUN-worker-1" | cut -d/ -f1 >>"$WORK/memory"; done ) & watcher=$!
 step break all "$start"
+touch "$WORK/enough"; wait "$watcher"
+say "highest memory of the worker meanwhile: $(sort -h "$WORK/memory" | tail -1)"
 result=$(sql "SELECT count(*) || ' of ' || count(*) FILTER (WHERE status = 'delivered') FROM executions WHERE reminder_text LIKE 'many %'")
 if [ "$result" = "500 of 500" ]; then pass "all 500 are saved as delivered"; else fail "saved as delivered: $result"; fi
 
