@@ -55,6 +55,15 @@ fn documented() -> anyhow::Result<Vec<Documented>> {
     Ok(operations)
 }
 
+/// The counters belong to the worker, which no load balancer reaches. This address is public.
+#[tokio::test]
+async fn nobody_reads_counters_at_the_public_address() -> anyhow::Result<()> {
+    let harness = Harness::new().await?;
+    let (status, body) = harness.send("GET", "/metrics", None, None, &[]).await?;
+    assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn every_documented_operation_is_routed_and_guarded() -> anyhow::Result<()> {
     let harness = Harness::new().await?;

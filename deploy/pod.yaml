@@ -27,6 +27,7 @@ env:
   REMIND_ENCRYPTION_CURRENT_VERSION: Which key of the keyring encrypts new values
   REMIND_DATABASE_MAX_CONNECTIONS: Connections of one copy to the main database, 5 by default
   REMIND_LOG_FILTER: How much is logged
+  REMIND_REPORT_RECIPIENTS: Who gets bug reports by email, separated by commas. Private, so its value comes from the store. Only the worker uses it
   REMIND_WORKER_OPERATIONAL_BIND_ADDR: Always 0.0.0.0:8080 in a pod. Only the worker reads it; without it, it answers on 127.0.0.1:9090
 
 secrets:
@@ -40,7 +41,8 @@ secrets:
 # Only the migrate command gets these.
 migrate_secrets: [REMIND_MIGRATOR_DATABASE_URL, REMIND_TEST_MIGRATOR_DATABASE_URL]
 
-# Without the test database there are no test environments, without the token no bug reports.
+# Without the test database there are no test environments, without the token no bug reports. Without
+# REMIND_REPORT_RECIPIENTS bug reports are saved but not emailed, and the worker's log says so.
 optional:
   - SILICON_ACCOUNTS_BACKEND_URL
   - SILICON_TING_BACKEND_URL
@@ -50,6 +52,7 @@ optional:
   - REMIND_PROOF_ISSUERS
   - REMIND_DATABASE_MAX_CONNECTIONS
   - REMIND_LOG_FILTER
+  - REMIND_REPORT_RECIPIENTS
   - REMIND_TEST_DATABASE_URL
   - REMIND_POSTMARK_SERVER_TOKEN
 

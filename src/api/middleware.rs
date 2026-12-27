@@ -1,4 +1,4 @@
-//! Request correlation, authentication, and low-cardinality request metrics.
+//! Request correlation, deadlines and authentication.
 
 use std::any::Any;
 
@@ -12,7 +12,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::{
     api::ApiState, config::SCHEDULES_READ_SCOPE, domain::ReadScope, error::AppError,
-    infrastructure::accounts::AccountsError, metrics::HttpLabels, request_context as correlation,
+    infrastructure::accounts::AccountsError, request_context as correlation,
 };
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
@@ -35,28 +35,6 @@ pub async fn request_context(request: Request, next: Next) -> Response {
         .map_or_else(correlation::generate_request_id, str::to_owned);
     let response = correlation::scope(request_id.clone(), next.run(request)).await;
     with_request_id(response, &request_id)
-}
-
-/// Counts one HTTP result in the local Prometheus metrics: route template, method and status
-/// class, never tenant IDs, UUID paths, or text.
-pub async fn observe(State(state): State<ApiState>, request: Request, next: Next) -> Response {
-    let route = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or_else(|| "unmatched".to_owned(), |path| path.as_str().to_owned());
-    let method = request.method().as_str().to_owned();
-    let response = next.run(request).await;
-    let status_class = format!("{}xx", response.status().as_u16() / 100);
-    state
-        .metrics
-        .http_requests
-        .get_or_create(&HttpLabels {
-            route,
-            method,
-            status_class,
-        })
-        .inc();
-    response
 }
 
 /// Enforces the application deadline while preserving the stable JSON error

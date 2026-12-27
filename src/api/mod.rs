@@ -27,7 +27,6 @@ use crate::{
         limits::SharedLimits,
         postgres::{self, PostgresRepository},
     },
-    metrics::Metrics,
     shutdown::Stopping,
 };
 
@@ -57,7 +56,6 @@ pub struct ApiState {
     pub(crate) environment: RuntimeEnvironment,
     /// The version policy page, linked from API answers.
     pub(crate) version_policy: Arc<str>,
-    pub(crate) metrics: Metrics,
     pub(crate) request_timeout: Duration,
     pub(crate) request_budget: budget::RequestBudget,
     pub(crate) stopping: Stopping,
@@ -106,7 +104,6 @@ impl ApiState {
                 settings.docs_url.as_str().trim_end_matches('/')
             )
             .into(),
-            metrics: Metrics::new(),
             request_timeout: settings.server.request_timeout,
             request_budget: budget::RequestBudget::new(limits),
             stopping: Stopping::default(),
@@ -185,7 +182,6 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         .route("/api/versions", get(contracts::versions))
         .route("/health/live", get(handlers::health::live))
         .route("/health/ready", get(handlers::health::ready))
-        .route("/metrics", get(handlers::health::metrics))
         .route("/webhook", post(handlers::accounts_webhook::receive))
         .route("/webhook/", post(handlers::accounts_webhook::receive))
         .route(
@@ -199,10 +195,6 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         .nest("/api/v2", public_api)
         .fallback(handlers::not_found)
         .method_not_allowed_fallback(handlers::method_not_allowed)
-        .layer(axum_middleware::from_fn_with_state(
-            state.clone(),
-            middleware::observe,
-        ))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
             contracts::negotiate,

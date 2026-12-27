@@ -81,6 +81,9 @@ pub struct Settings {
     pub test_webhook_urls: Vec<String>,
     /// Postmark server credential; absent disables production bug submission.
     pub postmark_server_token: Option<SecretString>,
+    /// Who gets bug reports by email (`REMIND_REPORT_RECIPIENTS`). Only the worker uses it. Without
+    /// anybody, reports are saved and wait.
+    pub report_recipients: Vec<String>,
     /// Delivery retry policy.
     pub retry: RetrySettings,
     /// Schedule, execution, and idempotency retention policy.
@@ -462,6 +465,7 @@ impl Settings {
             worker,
             postmark_server_token: optional(source, "REMIND_POSTMARK_SERVER_TOKEN")
                 .map(SecretString::from),
+            report_recipients: report_recipients(source)?,
             test_webhook_urls: value_or(source, "REMIND_TEST_WEBHOOK_URLS", "")
                 .split(',')
                 .map(str::trim)
@@ -1213,6 +1217,38 @@ fn invalid(name: &'static str, reason: impl Into<String>) -> SettingsError {
     }
 }
 
+/// Who gets bug reports, separated by commas. These are private addresses, so an error names only
+/// the place of a wrong one.
+fn report_recipients(source: &impl ConfigSource) -> Result<Vec<String>, SettingsError> {
+    const NAME: &str = "REMIND_REPORT_RECIPIENTS";
+    /// Postmark refuses a message to more.
+    const MOST: usize = 50;
+    let recipients: Vec<String> = value_or(source, NAME, "")
+        .split(',')
+        .map(str::trim)
+        .filter(|address| !address.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if recipients.len() > MOST {
+        return Err(invalid(NAME, format!("must name at most {MOST} addresses")));
+    }
+    for (index, address) in recipients.iter().enumerate() {
+        let plain = !address
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, ';' | '<' | '>'));
+        let whole = address.split_once('@').is_some_and(|(name, host)| {
+            !name.is_empty() && !host.is_empty() && !host.contains('@')
+        });
+        if !(plain && whole) {
+            return Err(invalid(
+                NAME,
+                format!("entry {} is not a plain email address", index + 1),
+            ));
+        }
+    }
+    Ok(recipients)
+}
+
 fn testing_database_settings(
     source: &impl ConfigSource,
     database: &DatabaseSettings,
@@ -1287,6 +1323,46 @@ mod tests {
             Err(SettingsError::Missing(name)) => Some((name, "missing".to_owned())),
             Ok(_) => None,
         }
+    }
+
+    #[test]
+    fn bug_reports_go_to_the_addresses_in_the_settings() {
+        let load = |value: &str| {
+            let mut source = valid_source();
+            source
+                .0
+                .insert("REMIND_REPORT_RECIPIENTS", value.to_owned());
+            source
+        };
+        let recipients = |source: &MapSource| {
+            Settings::from_source(source)
+                .ok()
+                .map(|settings| settings.report_recipients)
+        };
+        assert_eq!(recipients(&valid_source()), Some(Vec::new()));
+        assert_eq!(recipients(&load(" , ")), Some(Vec::new()));
+        assert_eq!(
+            recipients(&load(" one@example.test, ,two@example.test ")),
+            Some(vec!["one@example.test".into(), "two@example.test".into()])
+        );
+        for wrong in [
+            "secret-name",
+            "secret-name@",
+            "@secret-name",
+            "secret name@example.test",
+            "secret-name@example.test;two@example.test",
+            "secret-name <two@example.test>",
+        ] {
+            assert_eq!(
+                rejected(&load(&format!("one@example.test,{wrong}"))),
+                Some((
+                    "REMIND_REPORT_RECIPIENTS",
+                    "entry 2 is not a plain email address".to_owned()
+                )),
+                "the place is named, the address is not"
+            );
+        }
+        assert!(rejected(&load(&["one@example.test"; 51].join(","))).is_some());
     }
 
     #[test]

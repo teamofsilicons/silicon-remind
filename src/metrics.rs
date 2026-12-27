@@ -1,30 +1,13 @@
-//! Low-cardinality Prometheus metrics shared by API and worker processes.
+//! The worker's counters, in Prometheus format. The API has none, so nothing of them is public.
 
 use std::sync::Arc;
 
-use prometheus_client::{
-    encoding::{EncodeLabelSet, text::encode},
-    metrics::{counter::Counter, family::Family},
-    registry::Registry,
-};
-
-/// HTTP outcome labels which deliberately exclude tenant and resource IDs.
-#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-pub struct HttpLabels {
-    /// Matched route template, never the raw path.
-    pub route: String,
-    /// HTTP method.
-    pub method: String,
-    /// Coarse status class such as `2xx` or `5xx`.
-    pub status_class: String,
-}
+use prometheus_client::{encoding::text::encode, metrics::counter::Counter, registry::Registry};
 
 /// Process metrics with cloned handles registered in one immutable registry.
 #[derive(Clone, Debug)]
 pub struct Metrics {
     registry: Arc<Registry>,
-    /// Total HTTP responses by low-cardinality route/method/status labels.
-    pub http_requests: Family<HttpLabels, Counter>,
     /// Durable occurrences created by the scheduler.
     pub executions_materialized: Counter,
     /// Tries to work out a due reminder that failed. The reminder is left out for a while.
@@ -44,7 +27,6 @@ impl Metrics {
     #[must_use]
     pub fn new() -> Self {
         let mut registry = Registry::default();
-        let http_requests = Family::<HttpLabels, Counter>::default();
         let executions_materialized = Counter::default();
         let reminders_left_out = Counter::default();
         let deliveries_succeeded = Counter::default();
@@ -52,11 +34,6 @@ impl Metrics {
         let deliveries_failed = Counter::default();
         let worker_errors = Counter::default();
 
-        registry.register(
-            "remind_http_requests",
-            "Total HTTP responses by route, method, and status class.",
-            http_requests.clone(),
-        );
         registry.register(
             "remind_executions_materialized",
             "Total durable schedule occurrences materialized.",
@@ -90,7 +67,6 @@ impl Metrics {
 
         Self {
             registry: Arc::new(registry),
-            http_requests,
             executions_materialized,
             reminders_left_out,
             deliveries_succeeded,

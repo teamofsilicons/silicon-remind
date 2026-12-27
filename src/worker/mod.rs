@@ -142,6 +142,7 @@ pub async fn run(settings: Settings) -> anyhow::Result<()> {
         operational_listener,
         settings.worker.operational_bind_addr,
         settings.postmark_server_token.clone(),
+        settings.report_recipients.join(","),
         settings.server.shutdown_timeout,
     ))
     .await
@@ -164,6 +165,7 @@ async fn serve_worker(
     operational_listener: tokio::net::TcpListener,
     operational_bind_addr: std::net::SocketAddr,
     postmark_server_token: Option<secrecy::SecretString>,
+    report_recipients: String,
     shutdown_timeout: Duration,
 ) -> anyhow::Result<()> {
     let (finished, is_finished) = tokio::sync::oneshot::channel::<()>();
@@ -185,7 +187,8 @@ async fn serve_worker(
         match postmark_server_token {
             Some(token) => {
                 let pool = runtime.repository.pool().clone();
-                crate::infrastructure::reports::run(pool, token, &runtime.stopping).await
+                let stopping = &runtime.stopping;
+                crate::infrastructure::reports::run(pool, token, &report_recipients, stopping).await
             }
             None => Ok(()),
         }
