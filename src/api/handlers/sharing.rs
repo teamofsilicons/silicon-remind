@@ -15,7 +15,7 @@ use crate::{
     infrastructure::sharing::{Allowance, ViewerGrant},
 };
 
-/// `GET /api/v2/viewers`: grants on the caller's (or its Silicons') reminders,
+/// `GET /api/viewers`: grants on the caller's (or its Silicons') reminders,
 /// and grants the caller received.
 ///
 /// # Errors
@@ -28,7 +28,7 @@ pub async fn list_viewers(
     Ok(Json(state.sharing.grants(&actor).await?))
 }
 
-/// `POST /api/v2/viewers`: lets an account read a Silicon's reminders.
+/// `POST /api/viewers`: lets an account read a Silicon's reminders.
 ///
 /// # Errors
 ///
@@ -47,7 +47,7 @@ pub async fn grant_viewer(
     Ok((created_or_ok(created), Json(grant)))
 }
 
-/// `DELETE /api/v2/viewers/{viewer}`: ends a grant.
+/// `DELETE /api/viewers/{viewer}`: ends a grant.
 ///
 /// # Errors
 ///
@@ -68,7 +68,7 @@ pub async fn revoke_viewer(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `GET /api/v2/allowed-accounts`: the allow-list of the calling Silicon or of
+/// `GET /api/allowed-accounts`: the allow-list of the calling Silicon or of
 /// the Silicons the calling Carbon looks after.
 ///
 /// # Errors
@@ -87,7 +87,7 @@ pub async fn list_allowed(
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
-/// `POST /api/v2/allowed-accounts`: allows an account to share reminders with a Silicon.
+/// `POST /api/allowed-accounts`: allows an account to share reminders with a Silicon.
 ///
 /// # Errors
 ///
@@ -106,7 +106,7 @@ pub async fn allow_account(
     Ok((created_or_ok(created), Json(allowance)))
 }
 
-/// `DELETE /api/v2/allowed-accounts/{account}`: removes an allow-list entry and
+/// `DELETE /api/allowed-accounts/{account}`: removes an allow-list entry and
 /// the grants it made possible.
 ///
 /// # Errors

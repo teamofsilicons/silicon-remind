@@ -10,10 +10,10 @@ info:
     shared them with. Carbons read; they never write reminders. Another app may read on an
     account's behalf with a verification proof (`Authorization: Proof sap_…`) on the read routes
     marked with proofAuth. Contract version 2: send `X-Remind-API-Version: 2` (or omit it) and use
-    the /api/v2 paths; /api/v1 answers 410 api_version_retired. Test requests add
+    the /api paths; /api answers 410 api_version_retired. Test requests add
     `X-Remind-Test-Key` and never fall through to production data.
 servers:
-- url: https://backend.remind.teamofsilicons.com/api/v2
+- url: https://backend.remind.teamofsilicons.com/api
 security:
 - bearerAuth: []
 tags:

@@ -26,7 +26,7 @@ test("a complete environment is read and normalised", () => {
   assert.equal(env.appId, "remind");
   assert.equal(env.accountsUrl, "http://localhost:9590");
   assert.equal(env.accountsApiUrl, "http://127.0.0.1:9589");
-  assert.equal(env.appApiUrl, "http://127.0.0.1:4261/api/v2");
+  assert.equal(env.appApiUrl, "http://127.0.0.1:4261/api");
   assert.equal(env.publicUrl, "http://127.0.0.1:4260");
   assert.equal(callbackUrl(env), "http://127.0.0.1:4260/auth/callback");
   assert.equal(secureCookies(env), false);
@@ -37,7 +37,7 @@ test("APP_ID defaults to lib/app.config.ts, and every address but this site's ow
   assert.equal(env.appId, "remind");
   assert.equal(env.accountsApiUrl, "https://backend.accounts.teamofsilicons.com");
   assert.equal(env.accountsUrl, "https://accounts.teamofsilicons.com");
-  assert.equal(env.appApiUrl, "https://backend.remind.teamofsilicons.com/api/v2");
+  assert.equal(env.appApiUrl, "https://backend.remind.teamofsilicons.com/api");
   assert.equal(env.irisUrl, "https://iris.teamofsilicons.com");
   assert.deepEqual(env.links, { docs: "https://docs.remind.teamofsilicons.com", store: "https://apps.teamofsilicons.com/apps/remind", ting: "https://ting.teamofsilicons.com" });
 });
@@ -62,7 +62,7 @@ test("every address changes with one setting", () => {
     SILICON_REMIND_DOCS_URL: "https://docs.example/remind/", SILICON_APPS_URL: "https://apps.example", SILICON_TING_URL: "https://ting.example",
   });
   assert.equal(env.publicUrl, "http://127.0.0.1:4299");
-  assert.equal(env.appApiUrl, "https://backend.remind.example/api/v2");
+  assert.equal(env.appApiUrl, "https://backend.remind.example/api");
   assert.deepEqual(env.links, { docs: "https://docs.example/remind", store: "https://apps.example/apps/remind", ting: "https://ting.example" });
   assert.equal(env.irisUrl, "https://iris.example");
 });
@@ -72,7 +72,7 @@ test("a name from before stops the start and says what replaces it", () => {
     "PUBLIC_URL is no longer read. Set SILICON_REMIND_URL instead and remove PUBLIC_URL.",
     "ACCOUNTS_URL is no longer read. Set SILICON_ACCOUNTS_URL instead and remove ACCOUNTS_URL.",
   ]);
-  assert.equal(problemsOf({ APP_API_URL: "http://api:8080/api/v2", ACCOUNTS_API_URL: ACCOUNTS }).length, 2);
+  assert.equal(problemsOf({ APP_API_URL: "http://api:8080/api", ACCOUNTS_API_URL: ACCOUNTS }).length, 2);
 });
 
 test("every missing setting is named at once, with what to set", () => {

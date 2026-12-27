@@ -14,7 +14,7 @@ use crate::{
     error::AppError,
 };
 
-/// `GET /api/v2/auth/me`: who is calling, as Remind sees the account.
+/// `GET /api/auth/me`: who is calling, as Remind sees the account.
 pub async fn me(Extension(actor): Extension<Actor>) -> Response {
     let (credential, issuing_app) = match &actor.credential {
         Credential::AccessToken { .. } => ("access_token", None),
@@ -50,7 +50,7 @@ pub struct SiliconQuery {
     limit: Option<usize>,
 }
 
-/// `GET /api/v2/silicons`: the Silicons whose reminders the caller sees — itself,
+/// `GET /api/silicons`: the Silicons whose reminders the caller sees — itself,
 /// the Silicons it looks after, the other Silicons of its custodian, and those
 /// that shared with it — with retained reminder counts.
 ///

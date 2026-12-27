@@ -2,7 +2,7 @@
   "release": "Standalone interface API and Ting delivery",
   "verified_at": "2026-11-18T02:13:16+00:00",
   "production": {
-    "api_base": "https://api.remind.teamofsilicons.com/api/v2",
+    "api_base": "https://api.remind.teamofsilicons.com/api",
     "discovery": "https://api.remind.teamofsilicons.com/api/versions",
     "website": "https://remind.teamofsilicons.com/",
     "listing": "https://apps.teamofsilicons.com/apps/remind",

@@ -46,7 +46,7 @@ values = {
     'APP_ID': 'remind',
     'ACCOUNTS_URL': source.get('ACCOUNTS_URL') or 'https://accounts.teamofsilicons.com',
     # The web calls the contract-2 paths of openapi.yaml (/schedules, /silicons, /auth/me, ...).
-    'APP_API_URL': 'http://remind-accounts-api:8080/api/v2',
+    'APP_API_URL': 'http://remind-accounts-api:8080/api',
     'PUBLIC_URL': 'https://remind.teamofsilicons.com',
     'PORT': '3000',
     'HOSTNAME': '0.0.0.0',

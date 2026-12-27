@@ -6,7 +6,7 @@
 
 For every principal in the report's `unmatched` list (an account of the previous identity service that still owns
 reminders or subscriptions and has no link yet), it looks the principal's `si:`/`c:` id up at Silicon Accounts
-(`GET /v1/accounts/by-id/{id}` with Remind's app credentials) and writes `id,accounts_uuid` when exactly that id
+(`GET /accounts/by-id/{id}` with Remind's app credentials) and writes `id,accounts_uuid` when exactly that id
 belongs to an active account of the same kind. Everything else becomes a `# REVIEW` comment saying what to decide:
 an id nobody holds now, a deleted account, another kind, a principal without an id. Comments are ignored by
 link-identities, so the file can be dry-run as it is; a Carbon reviews it before the real run.
@@ -39,8 +39,8 @@ class Lookup:
         self.timeout = timeout
 
     def by_id(self, public_id):
-        """(status, body) for GET /v1/accounts/by-id/{id}; retries after 429 and transient failures."""
-        url = f"{self.base}/v1/accounts/by-id/{quote(public_id, safe='')}"
+        """(status, body) for GET /accounts/by-id/{id}; retries after 429 and transient failures."""
+        url = f"{self.base}/accounts/by-id/{quote(public_id, safe='')}"
         for attempt in range(6):
             try:
                 with urlopen(Request(url, headers=self.headers), timeout=self.timeout) as response:

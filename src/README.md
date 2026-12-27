@@ -15,7 +15,7 @@ One crate, four programs ([bin/](bin)):
 | --- | --- |
 | `remind-server` | for pods: `serve` is the API and `migrate` updates the database. [deploy/pods](../deploy/pods/README.md) has the image |
 | `remind-worker` | finds due reminders, delivers them, retries, cleans up old ones and mails bug reports |
-| `remind-api` | the same API, as today's server starts it: under `/api/v2`, and Silicon Accounts' webhook on `/webhook/` |
+| `remind-api` | the same API, as today's server starts it: under `/api`, and Silicon Accounts' webhook on `/webhook/` |
 | `remind-migrate` | updates the database schema, then stops. The API and the worker never do this themselves |
 
 Any number of copies of the API and the worker can run side by side. What they share is in the database.

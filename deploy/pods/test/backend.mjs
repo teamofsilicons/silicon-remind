@@ -35,7 +35,7 @@ let turn = 0;
 /** One request in one way, at the copies in turn. `also` looks closer at the answer. */
 async function way(operation, name, status, path, options = {}, also = undefined) {
   const [method] = operation.split(" ");
-  const own = /^\/(api|health|webhook\/)/.test(path) ? path : `/api/v2${path}`;
+  const own = /^\/(api|health|webhook\/)/.test(path) ? path : `/api${path}`;
   const answer = await call(COPIES[(turn += 1) % 2], method, own, { ...options, headers: { "idempotency-key": randomUUID(), ...options.headers } });
   done.set(operation, new Set([...(done.get(operation) ?? []), name]));
   try {
@@ -68,7 +68,7 @@ await run({
     const zed = await signIn(ZED);
     const scout = await signIn(silicon("Scout"));
     const mallory = await signIn(MALLORY);
-    for (const token of [ada, eve, zed, scout, mallory]) await expect(200, COPIES[0], "GET", "/api/v2/auth/me", { token });
+    for (const token of [ada, eve, zed, scout, mallory]) await expect(200, COPIES[0], "GET", "/api/auth/me", { token });
 
     // Reminders
     const made = await ways("POST /schedules", "/schedules", { token: scout, body: reminder("mine", YEARLY) }, {
@@ -97,7 +97,7 @@ await run({
     await ways("GET /auth/me", "/auth/me", { token: scout }, {
       ok: 200, check: has("si:scout"), other: [200, { token: mallory }, {}, lacks("si:scout")], wrong: [401, { token: "nonsense" }],
     });
-    await way("GET /auth/me", "normal", 200, "/auth/me", { token: scout }, has("https://backend.accounts.teamofsilicons.com/v1/photos/a.png"));
+    await way("GET /auth/me", "normal", 200, "/auth/me", { token: scout }, has("https://backend.accounts.teamofsilicons.com/photos/a.png"));
     await ways("GET /silicons", "/silicons", { token: ada }, {
       ok: 200, check: has("si:scout"), other: [200, { token: eve }, {}, lacks("si:scout")], wrong: [422, {}, { path: "/silicons?limit=nonsense" }],
     });
@@ -174,7 +174,7 @@ await run({
     await ways("GET /test-environments/{id}/key", `${env}/key`, { token: scout }, { ok: 200, check: has(key), other: [404, { token: mallory }], wrong: [422, {}, { path: `${nonsense.path}/key` }] });
 
     // Inside the environment: its own records, never the real ones
-    const inside = await expect(201, COPIES[0], "POST", "/api/v2/schedules", { token: scout, key, body: reminder("inside", YEARLY), headers: { "idempotency-key": randomUUID() } });
+    const inside = await expect(201, COPIES[0], "POST", "/api/schedules", { token: scout, key, body: reminder("inside", YEARLY), headers: { "idempotency-key": randomUUID() } });
     await way("GET /schedules", "normal", 200, "/schedules", { token: scout, key }, (answer) => { has(inside.body.id)(answer); lacks(made.id)(answer); });
     await way("GET /schedules", "normal", 200, "/schedules", { token: scout }, lacks(inside.body.id));
     await way("GET /testing-environment", "without sign-in", 400, "/testing-environment");
@@ -221,8 +221,8 @@ await run({
     for (const copy of COPIES) for (const path of ["/healthz", "/readyz"]) await expect(200, copy, "GET", path);
     // The counters are the worker's alone: this address is public.
     for (const copy of COPIES) assert.equal((await call(copy, "GET", "/metrics")).status, 404, "/metrics is public");
-    assert.equal((await call(COPIES[0], "GET", "/api/v1/schedules", { token: scout })).status, 410);
-    assert.equal((await call(COPIES[0], "GET", "/api/v2/nothing", { token: scout })).status, 404);
+    assert.equal((await call(COPIES[0], "GET", "/api/schedules", { token: scout })).status, 410);
+    assert.equal((await call(COPIES[0], "GET", "/api/nothing", { token: scout })).status, 404);
 
     await events();
 
@@ -248,7 +248,7 @@ await run({
       const token = await signIn(silicon(`Zones${part}`));
       for (let n = part; n < names.length; n += 3) {
         const timezone = names[n];
-        const answer = await call(COPIES[n % 2], "POST", "/api/v2/schedules", {
+        const answer = await call(COPIES[n % 2], "POST", "/api/schedules", {
           token, body: reminder("zone", { kind: "recurring", cron: "0 9 15 7 *", timezone }), headers: { "idempotency-key": randomUUID() },
         });
         if (answer.status !== 201 || !answer.body.next_run_at) {
@@ -277,10 +277,10 @@ await run({
     const owner = silicon("Timers");
     const token = await signIn(owner);
     const secret = "a secret of the Silicon";
-    await expect(201, COPIES[0], "POST", "/api/v2/webhooks", { token, body: { endpoint_url: "http://hooks:9000/hook/timers", signing_secret: secret } });
+    await expect(201, COPIES[0], "POST", "/api/webhooks", { token, body: { endpoint_url: "http://hooks:9000/hook/timers", signing_secret: secret } });
     const once = await remind(COPIES[0], token, reminder("once"));
     const often = await remind(COPIES[1], token, reminder("often", { kind: "recurring" }));
-    const made = await expect(201, COPIES[0], "POST", "/api/v2/test-environments", { token, body: { name: `timers ${randomUUID()}` } });
+    const made = await expect(201, COPIES[0], "POST", "/api/test-environments", { token, body: { name: `timers ${randomUUID()}` } });
     const { key } = made.body;
     // The old and the new name of one zone: at the same minute of the day there, so at the same moment.
     const [hour, minute] = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }).format(new Date(Date.now() + 90_000)).split(":").map(Number);
@@ -288,18 +288,18 @@ await run({
     for (const timezone of ["Asia/Calcutta", "Asia/Kolkata"]) {
       india.push(await remind(COPIES[0], token, reminder(timezone, { kind: "recurring", cron: `${minute} ${hour} * * *`, timezone })));
     }
-    await expect(201, COPIES[0], "POST", "/api/v2/webhooks", { token, key, body: { endpoint_url: "http://hooks:9000/hook/never" } });
+    await expect(201, COPIES[0], "POST", "/api/webhooks", { token, key, body: { endpoint_url: "http://hooks:9000/hook/never" } });
     const simulated = await remind(COPIES[0], token, reminder("simulated"), { key });
 
     const [execution] = await delivered(COPIES[1], token, [once], 90);
     assert.deepEqual([execution.ting_status, execution.webhook_status], ["accepted", "delivered"]);
-    const finished = await expect(200, COPIES[0], "GET", `/api/v2/schedules/${once.id}`, { token });
+    const finished = await expect(200, COPIES[0], "GET", `/api/schedules/${once.id}`, { token });
     assert.equal(finished.body.next_run_at, null, "a reminder for once has a next time");
     await until("the second time of the reminder that repeats", 130, async () => {
-      const { body } = await expect(200, COPIES[0], "GET", `/api/v2/schedules/${often.id}/executions`, { token });
+      const { body } = await expect(200, COPIES[0], "GET", `/api/schedules/${often.id}/executions`, { token });
       return body.items.filter((item) => item.status === "delivered").length >= 2;
     }, 1000);
-    await expect(204, COPIES[0], "DELETE", `/api/v2/schedules/${often.id}`, { token });
+    await expect(204, COPIES[0], "DELETE", `/api/schedules/${often.id}`, { token });
     const sent = (await calls()).filter((one) => one.id === execution.id);
     assert.deepEqual(sent.map((one) => one.kind).sort(), ["hook", "ting"]);
     const { headers, body } = sent.find((one) => one.kind === "hook").request;
@@ -311,7 +311,7 @@ await run({
     assert.equal(old.scheduled_for, today.scheduled_for, "Asia/Calcutta and Asia/Kolkata went out at different times");
 
     await until("the reminder in the test environment", 60, async () => {
-      const answer = await expect(200, COPIES[1], "GET", `/api/v2/schedules/${simulated.id}/executions`, { token, key });
+      const answer = await expect(200, COPIES[1], "GET", `/api/schedules/${simulated.id}/executions`, { token, key });
       return answer.body.items.some((item) => item.status === "delivered");
     }, 1000);
     assert.equal((await calls()).filter((one) => one.name === "never").length, 0, "a test environment sent a real webhook");
@@ -325,7 +325,7 @@ async function events() {
   const tried = done.set(operation, new Set()).get(operation);
   const token = await signIn(EVE);
   const signedOut = { uuid: "Eve", membership_id: "remind:Eve", reason: "session_revoked" };
-  await expect(200, COPIES[0], "GET", "/api/v2/auth/me", { token });
+  await expect(200, COPIES[0], "GET", "/api/auth/me", { token });
   await new Promise((later) => setTimeout(later, 1100));
 
   const wrong = await event(COPIES[0], "membership.signed_out", signedOut, { secret: "whsec_of_somebody_else_0123456789" });
@@ -334,7 +334,7 @@ async function events() {
   const unsigned = await call(COPIES[0], "POST", "/webhook/", { body: { type: "ping" } });
   assert.deepEqual([unsigned.status, unsigned.code], [401, "webhook_signature_invalid"]);
   tried.add("without sign-in");
-  await expect(200, COPIES[1], "GET", "/api/v2/auth/me", { token });
+  await expect(200, COPIES[1], "GET", "/api/auth/me", { token });
 
   const nonsense = await event(COPIES[0], "account.updated", "nonsense");
   assert.ok([200, 400].includes(nonsense.status), `nonsense got ${nonsense.status}`);
@@ -344,6 +344,6 @@ async function events() {
   const both = await Promise.all(COPIES.map((copy) => event(copy, "membership.signed_out", signedOut, { id })));
   assert.deepEqual(both.map((answer) => answer.body.status).sort(), ["duplicate", "processed"], "the same event at both copies at once");
   assert.equal((await event(COPIES[0], "membership.signed_out", signedOut, { id })).body.status, "duplicate");
-  assert.equal((await call(COPIES[1], "GET", "/api/v2/auth/me", { token })).code, "token_revoked");
+  assert.equal((await call(COPIES[1], "GET", "/api/auth/me", { token })).code, "token_revoked");
   tried.add("normal");
 }

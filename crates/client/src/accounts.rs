@@ -254,7 +254,7 @@ impl SignIn {
         &self.app_id
     }
 
-    /// `POST /v1/device/authorize` with `client_id` = the app id: starts a Carbon's device
+    /// `POST /device/authorize` with `client_id` = the app id: starts a Carbon's device
     /// sign-in. `label` names this device in the Carbon's list of sign-ins.
     pub async fn start_device(&self, label: Option<&str>) -> Result<DeviceStart> {
         let started = now();
@@ -513,7 +513,7 @@ impl AccountsFailure {
 }
 
 impl SignIn {
-    /// POSTs a form to `/v1/oauth/{endpoint}`: the 2xx body, or Silicon Accounts' failure.
+    /// POSTs a form to `/oauth/{endpoint}`: the 2xx body, or Silicon Accounts' failure.
     /// Transport failures are errors. Never retried: a refresh or exchange is single use.
     async fn post_form(
         &self,
@@ -522,7 +522,7 @@ impl SignIn {
     ) -> Result<std::result::Result<Vec<u8>, AccountsFailure>> {
         let url = self
             .base
-            .join(&format!("v1/oauth/{endpoint}"))
+            .join(&format!("oauth/{endpoint}"))
             .map_err(|_| Error::Invalid("invalid Silicon Accounts URL".into()))?;
         let request = self
             .http

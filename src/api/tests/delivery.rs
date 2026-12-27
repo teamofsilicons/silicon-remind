@@ -47,7 +47,7 @@ impl Due {
             let (status, body) = harness
                 .send(
                     "POST",
-                    "/api/v2/webhooks",
+                    "/api/webhooks",
                     Some(&token),
                     Some(json!({"endpoint_url": endpoint})),
                     &[],
@@ -304,7 +304,7 @@ async fn stale_accounts_are_asked_about_by_one_worker() -> anyhow::Result<()> {
         .await
         .context("Silicon Accounts keeps its requests")?;
     for name in names {
-        let route = format!("/v1/accounts/{name}");
+        let route = format!("/accounts/{name}");
         let asked = requests.iter().filter(|r| r.url.path() == route).count();
         assert_eq!(asked, 1, "{name}");
     }

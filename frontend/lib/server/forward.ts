@@ -85,7 +85,7 @@ export function upstreamPath(rest: string): string | null {
   return rest;
 }
 
-/** Where the service answers a path: under its versioned base, except its health checks, which live at its root. */
+/** Where the service answers a path. Health checks and API paths live at the backend root. */
 export function serviceUrl(base: string, path: string): string {
-  return path.startsWith("/health/") ? new URL(path, base).href : `${base}${path}`;
+  return new URL(path, base).href;
 }

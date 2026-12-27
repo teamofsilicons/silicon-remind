@@ -21,7 +21,7 @@ async fn requests_use_contract_two_with_a_bearer_and_an_optional_test_key()
 -> Result<(), Box<dyn std::error::Error>> {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/schedules"))
+        .and(path("/api/schedules"))
         .and(query_param("silicon_id", "si:scout"))
         .and(query_param("section", "archived"))
         .and(header("authorization", "Bearer at-1"))
@@ -81,7 +81,7 @@ async fn requests_use_contract_two_with_a_bearer_and_an_optional_test_key()
 async fn another_app_reads_with_a_verification_proof() -> Result<(), Box<dyn std::error::Error>> {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/auth/me"))
+        .and(path("/api/auth/me"))
         .and(header("authorization", "Proof sap_proof"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "uuid": "aB3", "kind": "carbon", "id": "c:ada", "display_name": "Ada", "pfp_url": "",
@@ -113,7 +113,7 @@ async fn remind_errors_keep_code_message_hint_and_request_id()
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))
         .and(path(
-            "/api/v2/schedules/01992000-0000-7000-8000-000000000001",
+            "/api/schedules/01992000-0000-7000-8000-000000000001",
         ))
         .respond_with(
             ResponseTemplate::new(403)
@@ -125,7 +125,7 @@ async fn remind_errors_keep_code_message_hint_and_request_id()
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/silicons"))
+        .and(path("/api/silicons"))
         .respond_with(ResponseTemplate::new(502).set_body_string("<html>bad gateway</html>"))
         .mount(&server)
         .await;
@@ -173,7 +173,7 @@ async fn origins_are_https_or_this_machine_only() {
 async fn sign_in_failures_are_typed() -> Result<(), Box<dyn std::error::Error>> {
     let accounts = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/v1/oauth/token"))
+        .and(path("/oauth/token"))
         .and(body_string_contains("grant_type=refresh_token"))
         .respond_with(
             ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant",
@@ -182,14 +182,14 @@ async fn sign_in_failures_are_typed() -> Result<(), Box<dyn std::error::Error>> 
         .mount(&accounts)
         .await;
     Mock::given(method("POST"))
-        .and(path("/v1/oauth/token"))
+        .and(path("/oauth/token"))
         .and(body_string_contains("grant-type%3Aslt"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant",
             "error_description": "The short-lived token was issued at 2026-10-10T00:00:00Z by a sign-in of si:rusty that ended when its custodian rotated its STK."})))
         .mount(&accounts)
         .await;
     Mock::given(method("POST"))
-        .and(path("/v1/oauth/revoke"))
+        .and(path("/oauth/revoke"))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!({"revoked": false, "message": "unknown"})),

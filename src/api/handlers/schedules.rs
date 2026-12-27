@@ -19,7 +19,7 @@ use crate::{
 
 const IDEMPOTENCY_HEADER: &str = "idempotency-key";
 
-/// `GET /api/v2/schedules`.
+/// `GET /api/schedules`.
 ///
 /// # Errors
 ///
@@ -50,7 +50,7 @@ pub async fn list(
     Ok(Json(models::PageResponse { items, next_cursor }))
 }
 
-/// `POST /api/v2/schedules`.
+/// `POST /api/schedules`.
 ///
 /// # Errors
 ///
@@ -73,7 +73,7 @@ pub async fn create(
     mutation_response(mutation.status_code, mutation.body)
 }
 
-/// `PATCH /api/v2/schedules`.
+/// `PATCH /api/schedules`.
 ///
 /// # Errors
 ///
@@ -100,7 +100,7 @@ pub async fn update_statuses(
     mutation_response(mutation.status_code, mutation.body)
 }
 
-/// `GET /api/v2/schedules/{schedule_id}`.
+/// `GET /api/schedules/{schedule_id}`.
 ///
 /// # Errors
 ///
@@ -118,7 +118,7 @@ pub async fn get(
     )))
 }
 
-/// `PATCH /api/v2/schedules/{schedule_id}`.
+/// `PATCH /api/schedules/{schedule_id}`.
 ///
 /// # Errors
 ///
@@ -141,7 +141,7 @@ pub async fn patch(
     mutation_response(mutation.status_code, mutation.body)
 }
 
-/// `DELETE /api/v2/schedules/{schedule_id}`.
+/// `DELETE /api/schedules/{schedule_id}`.
 ///
 /// # Errors
 ///
@@ -156,7 +156,7 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `GET /api/v2/schedules/{schedule_id}/executions`.
+/// `GET /api/schedules/{schedule_id}/executions`.
 ///
 /// # Errors
 ///
@@ -229,7 +229,7 @@ mod tests {
             }
             let request = Request::builder()
                 .method("POST")
-                .uri("/api/v2/schedules")
+                .uri("/api/schedules")
                 .header("content-type", "application/json")
                 .body(Body::from(body.to_string()))?;
             let Json(request) = Json::<CreateScheduleRequest>::from_request(request, &())

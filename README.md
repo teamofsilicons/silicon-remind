@@ -51,7 +51,7 @@ an expired reminder.
 
 The service is a Rust modular monolith with three processes:
 
-- `remind-api` serves the HTTP API (contract 2, under `/api/v2`) and receives Silicon Accounts' app webhook.
+- `remind-api` serves the HTTP API (contract 2, under `/api`) and receives Silicon Accounts' app webhook.
 - `remind-worker` materialises due occurrences, delivers them to Ting and to webhooks, retries transient failures and
   applies retention.
 - `remind-migrate` applies the embedded, forward-only PostgreSQL migrations once, and re-keys data from before the

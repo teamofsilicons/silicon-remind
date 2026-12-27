@@ -2,7 +2,7 @@
 
 ## Select a contract
 
-Remind's current wire contract is **2**. Request paths begin with `/api/v2`; clients may also send
+Remind's current wire contract is **2**. Request paths begin with `/api`; clients may also send
 `X-Remind-API-Version: 2`, and the CLI and the Rust client always do. The server refuses an unsupported or
 contradictory selection with `406 unsupported_api_version` before any handler runs, and names the selected version in
 the same response header. `GET /api/versions` lists the contracts, their lifecycle states and the current one; the
@@ -13,8 +13,8 @@ versions and wire versions are independent: CLI and client 0.7.0 speak contract 
 
 ## Contract 1 is retired
 
-Contract 1 (`/api/v1`) signed callers in with the previous identity service and tied every request to a shared
-group of accounts. Both are gone, so it could not keep running beside contract 2: every `/api/v1` path answers
+Contract 1 (`/api`) signed callers in with the previous identity service and tied every request to a shared
+group of accounts. Both are gone, so it could not keep running beside contract 2: every `/api` path answers
 `410 api_version_retired` with a pointer here. What changed for a consumer:
 
 - Authentication is a Silicon Accounts access token issued to Remind (`Authorization: Bearer`), or, for another app
@@ -62,7 +62,7 @@ until retirement is recorded.
 Contract 1 is the one exception: it was retired at once when Remind moved to Silicon Accounts, because its
 authentication stopped existing at that moment (recorded in migration 0010).
 
-Remind records no telemetry: 0.7.0 removed `POST /api/v2/telemetry/events` within contract 2, which clients only
+Remind records no telemetry: 0.7.0 removed `POST /api/telemetry/events` within contract 2, which clients only
 ever called best-effort without reading the answer.
 
 When adding another contract, operators first register it as active, add its router and client compatibility tests,

@@ -30,10 +30,10 @@ const sent = (list, kind, id) => list.filter((one) => one.kind === kind && one.i
 
 async function owner(name, more = "") {
   const token = await signIn(silicon(name));
-  await expect(201, API, "POST", "/api/v2/webhooks", { token, body: { endpoint_url: `http://hooks:9000/hook/${name}${more}` } });
+  await expect(201, API, "POST", "/api/webhooks", { token, body: { endpoint_url: `http://hooks:9000/hook/${name}${more}` } });
   return token;
 }
-const read = async (token, id) => (await expect(200, API, "GET", `/api/v2/schedules/${id}`, { token })).body;
+const read = async (token, id) => (await expect(200, API, "GET", `/api/schedules/${id}`, { token })).body;
 
 await run({
   async ready() {
@@ -48,7 +48,7 @@ await run({
     const token = await owner("Waiting", "?fail=1");
     const schedule = await remind(API, token, reminder("waits for its webhook"));
     const execution = await until("the failed webhook", 90, async () => {
-      const { body } = await expect(200, API, "GET", `/api/v2/schedules/${schedule.id}/executions`, { token });
+      const { body } = await expect(200, API, "GET", `/api/schedules/${schedule.id}/executions`, { token });
       return body.items.find((item) => item.status === "retrying");
     }, 1000);
     save("waiting", { token, schedule, execution });
@@ -81,7 +81,7 @@ await run({
       if (one.due) lines.push(`UPDATE schedules SET next_run_at = ${time(one.due)} WHERE id = '${one.schedule.id}'`);
     }
     const paused = reminders.at(-1).schedule;
-    await expect(200, API, "PATCH", `/api/v2/schedules/${paused.id}`, { token, body: { status: "paused" }, headers: { "idempotency-key": "pause-in-the-break" } });
+    await expect(200, API, "PATCH", `/api/schedules/${paused.id}`, { token, body: { status: "paused" }, headers: { "idempotency-key": "pause-in-the-break" } });
     lines.push(`UPDATE schedules SET next_run_at = next_run_at - interval '6 hours' WHERE id = '${paused.id}'`);
 
     // Broken ones, for example with a zone that this version does not know. They come first in the row.
@@ -129,7 +129,7 @@ await run({
     }
 
     for (const { name, schedule } of reminders.filter((one) => !one.due)) {
-      const { body } = await expect(200, API, "GET", `/api/v2/schedules/${schedule.id}/executions`, { token });
+      const { body } = await expect(200, API, "GET", `/api/schedules/${schedule.id}/executions`, { token });
       assert.equal(body.items.length, 0, `${name}: went out`);
     }
     const [first, second] = sent(list, "hook", waiting.execution.id);

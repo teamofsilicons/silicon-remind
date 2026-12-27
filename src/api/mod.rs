@@ -41,6 +41,7 @@ mod tests;
 /// Cloneable dependencies shared by HTTP handlers and middleware.
 #[derive(Clone, Debug)]
 pub struct ApiState {
+    pub(crate) health: Arc<handlers::health::HealthMetrics>,
     pub(crate) tests: Option<crate::infrastructure::testing::TestEnvironments>,
     pub(crate) idempotency_retention: Duration,
     pub(crate) schedules: ScheduleService,
@@ -86,6 +87,7 @@ impl ApiState {
             &settings.encryption.keys,
         )?;
         Ok(Self {
+            health: handlers::health::HealthMetrics::new(),
             tests: None,
             idempotency_retention: settings.retention.idempotency_retention,
             schedules,
@@ -180,19 +182,20 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
 
     Router::new()
         .route("/api/versions", get(contracts::versions))
+        .route("/health", get(handlers::health::health))
         .route("/health/live", get(handlers::health::live))
         .route("/health/ready", get(handlers::health::ready))
         .route("/webhook", post(handlers::accounts_webhook::receive))
         .route("/webhook/", post(handlers::accounts_webhook::receive))
         .route(
-            "/api/v2/testing-environment",
+            "/api/testing-environment",
             get(handlers::testing::test_only),
         )
         .route(
-            "/api/v2/testing-environment/cleanings",
+            "/api/testing-environment/cleanings",
             post(handlers::testing::test_only),
         )
-        .nest("/api/v2", public_api)
+        .nest("/api", public_api)
         .fallback(handlers::not_found)
         .method_not_allowed_fallback(handlers::method_not_allowed)
         .layer(axum_middleware::from_fn_with_state(
@@ -221,6 +224,10 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         .layer(DefaultBodyLimit::max(settings.server.max_body_bytes))
         .layer(axum_middleware::from_fn(middleware::request_context))
         .layer(axum_middleware::from_fn(middleware::interface_cors))
+        .layer(axum_middleware::from_fn_with_state(
+            state.clone(),
+            handlers::health::count_requests,
+        ))
         // Outside every layer: they must answer when the server is at its limit of requests.
         .route("/healthz", get(handlers::health::live))
         .route("/readyz", get(handlers::health::can_serve))

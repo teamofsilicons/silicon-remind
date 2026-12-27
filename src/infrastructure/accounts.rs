@@ -210,7 +210,7 @@ impl AccountsGateway {
             .as_app(self.app_id(), self.inner.app_secret.expose_secret())
     }
 
-    /// Verifies a proof sent to Remind (`POST /v1/proofs/verify`). `None` means
+    /// Verifies a proof sent to Remind (`POST /proofs/verify`). `None` means
     /// the proof is not valid for Remind right now.
     ///
     /// # Errors
@@ -250,7 +250,7 @@ impl AccountsGateway {
         Ok(proof)
     }
 
-    /// Looks an account up by uuid (`GET /v1/accounts/{uuid}`). `None` for 404.
+    /// Looks an account up by uuid (`GET /accounts/{uuid}`). `None` for 404.
     ///
     /// # Errors
     ///
@@ -260,7 +260,7 @@ impl AccountsGateway {
         self.lookup_with(uuid, false).await
     }
 
-    /// Looks an account up by its current public id (`GET /v1/accounts/by-id/{id}`).
+    /// Looks an account up by its current public id (`GET /accounts/by-id/{id}`).
     /// `None` when no account has that id now.
     ///
     /// # Errors
@@ -315,7 +315,7 @@ impl AccountsGateway {
         }
     }
 
-    /// Reads one account of Remind's user base (`GET /v1/apps/remind/users/{uuid}`):
+    /// Reads one account of Remind's user base (`GET /apps/remind/users/{uuid}`):
     /// what the account shares with Remind by signing in to it, such as its
     /// display name and photo, which a lookup never shows. `None` when the
     /// account never signed in to Remind.
@@ -519,7 +519,7 @@ mod budget_tests {
         ));
         gateway.admit_caller_lookup("Ian").await?;
         Mock::given(method("GET"))
-            .and(path("/v1/accounts/by-id/si:missing"))
+            .and(path("/accounts/by-id/si:missing"))
             .respond_with(ResponseTemplate::new(404).set_body_json(
                 serde_json::json!({"error":{"code":"not_found","message":"Missing"}}),
             ))

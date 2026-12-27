@@ -8,7 +8,7 @@ import {
 
 const [ONE, TWO] = COPIES;
 const hook = (name, query = "") => `http://hooks:9000/hook/${name}${query}`;
-const subscribe = (token, url) => expect(201, ONE, "POST", "/api/v2/webhooks", { token, body: { endpoint_url: url } });
+const subscribe = (token, url) => expect(201, ONE, "POST", "/api/webhooks", { token, body: { endpoint_url: url } });
 
 /** Every one of these arrived exactly `times`, and nothing else did. */
 function exactly(list, wanted) {
@@ -57,21 +57,21 @@ await run({
     const token = await signIn(silicon("Shared"));
     const key = randomUUID();
     const made = await remind(ONE, token, reminder("one", { kind: "recurring", cron: "0 9 1 1 *" }), { headers: { "idempotency-key": key } });
-    const read = await expect(200, TWO, "GET", `/api/v2/schedules/${made.id}`, { token });
+    const read = await expect(200, TWO, "GET", `/api/schedules/${made.id}`, { token });
     assert.equal(read.body.text, "one");
-    const again = await expect(201, TWO, "POST", "/api/v2/schedules", {
+    const again = await expect(201, TWO, "POST", "/api/schedules", {
       token, body: reminder("one", { kind: "recurring", cron: "0 9 1 1 *" }), headers: { "idempotency-key": key },
     });
     assert.equal(again.body.id, made.id, "the same request at the other copy made a second reminder");
 
     const out = await signIn(silicon("Leaves"));
-    await expect(200, TWO, "GET", "/api/v2/auth/me", { token: out });
+    await expect(200, TWO, "GET", "/api/auth/me", { token: out });
     await pause(1100);
     const signedOut = { uuid: "Leaves", membership_id: "remind:Leaves", reason: "session_revoked" };
     const id = randomUUID();
     assert.equal((await event(ONE, "membership.signed_out", signedOut, { id })).body.status, "processed");
     assert.equal((await event(TWO, "membership.signed_out", signedOut, { id })).body.status, "duplicate");
-    const refused = await call(TWO, "GET", "/api/v2/auth/me", { token: out });
+    const refused = await call(TWO, "GET", "/api/auth/me", { token: out });
     assert.equal(refused.code, "token_revoked");
     return "a reminder, the same request twice, a sign-out and the same event twice";
   },
@@ -124,16 +124,16 @@ await run({
   async limits() {
     const token = await signIn(silicon("Limited"));
     const answers = await Promise.all(Array.from({ length: 300 }, (_, n) =>
-      pause(n * 10).then(() => call(COPIES[n % 2], "GET", "/api/v2/schedules", { token }))));
+      pause(n * 10).then(() => call(COPIES[n % 2], "GET", "/api/schedules", { token }))));
     const refused = answers.filter((answer) => answer.status !== 200);
     assert.equal(refused.length, 0, `${refused.length} of 300 were refused: ${JSON.stringify(refused[0]?.body)}`);
     for (const copy of COPIES) {
-      const next = await call(copy, "GET", "/api/v2/schedules", { token });
+      const next = await call(copy, "GET", "/api/schedules", { token });
       assert.equal(next.status, 429, `number 301 got ${next.status} on ${copy}`);
       assert.ok(next.headers.get("retry-after"), "no Retry-After");
     }
     const other = await signIn(silicon("Other"));
-    await expect(200, ONE, "GET", "/api/v2/schedules", { token: other });
+    await expect(200, ONE, "GET", "/api/schedules", { token: other });
     return "300 pass, the next one gets 429 on both, and another account still passes";
   },
 
@@ -182,8 +182,8 @@ await run({
         const open = COPIES.filter((copy) => ready.get(copy));
         const copy = open[turn % open.length];
         const answer = turn % 5
-          ? await call(copy, "GET", "/api/v2/schedules", { token })
-          : await call(copy, "POST", "/api/v2/schedules", { token, body: reminder("busy", { kind: "recurring", cron: "0 9 1 1 *" }), headers: { "idempotency-key": randomUUID() } });
+          ? await call(copy, "GET", "/api/schedules", { token })
+          : await call(copy, "POST", "/api/schedules", { token, body: reminder("busy", { kind: "recurring", cron: "0 9 1 1 *" }), headers: { "idempotency-key": randomUUID() } });
         assert.ok(answer.status < 300, `${answer.status} from ${copy}: ${JSON.stringify(answer.body)}`);
         answered += 1;
         await pause(60);
@@ -203,13 +203,13 @@ await run({
   async restarted() {
     const token = await signIn(silicon("Shared"));
     // Without the name it lists the reminders of its siblings too.
-    const list = await expect(200, ONE, "GET", "/api/v2/schedules?silicon_id=si:shared", { token });
+    const list = await expect(200, ONE, "GET", "/api/schedules?silicon_id=si:shared", { token });
     assert.equal(list.body.items.length, 1);
     assert.equal(list.body.items[0].text, "one");
     const retry = await signIn(silicon("Retry"));
-    assert.equal((await expect(200, TWO, "GET", "/api/v2/webhooks", { token: retry })).body.items.length, 3);
+    assert.equal((await expect(200, TWO, "GET", "/api/webhooks", { token: retry })).body.items.length, 3);
     const busy = await signIn(silicon("Busy1"));
-    assert.ok((await expect(200, TWO, "GET", "/api/v2/schedules", { token: busy })).body.items.length > 0);
+    assert.ok((await expect(200, TWO, "GET", "/api/schedules", { token: busy })).body.items.length > 0);
     return "reminders and webhooks";
   },
 
@@ -218,7 +218,7 @@ await run({
     const owners = await Promise.all(Array.from({ length: 4 }, (_, n) => signIn(silicon(`Crowd${n}`))));
     const keys = [];
     for (const token of owners) {
-      const made = await expect(201, ONE, "POST", "/api/v2/test-environments", { token, body: { name: `crowd ${randomUUID()}` } });
+      const made = await expect(201, ONE, "POST", "/api/test-environments", { token, body: { name: `crowd ${randomUUID()}` } });
       keys.push(made.body.key);
     }
     const body = () => reminder("crowd", { kind: "recurring", cron: "0 9 1 1 *" });
@@ -228,12 +228,12 @@ await run({
         const token = owners[n % 4];
         const start = Date.now();
         const answer = n % 5 === 0
-          ? await call(ONE, "POST", "/api/v2/schedules", { token, key: keys[n % 4], body: body(), headers: { "idempotency-key": randomUUID() } })
+          ? await call(ONE, "POST", "/api/schedules", { token, key: keys[n % 4], body: body(), headers: { "idempotency-key": randomUUID() } })
           : n % 5 === 1
-            ? await call(ONE, "GET", "/api/v2/schedules", { token, key: keys[(n + 1) % 4] })
+            ? await call(ONE, "GET", "/api/schedules", { token, key: keys[(n + 1) % 4] })
             : n % 5 === 2
-              ? await call(ONE, "POST", "/api/v2/schedules", { token, body: body(), headers: { "idempotency-key": randomUUID() } })
-              : await call(ONE, "GET", n % 5 === 3 ? "/api/v2/auth/me" : "/api/v2/webhooks", { token });
+              ? await call(ONE, "POST", "/api/schedules", { token, body: body(), headers: { "idempotency-key": randomUUID() } })
+              : await call(ONE, "GET", n % 5 === 3 ? "/api/auth/me" : "/api/webhooks", { token });
         slowest = Math.max(slowest, Date.now() - start);
         return answer;
       }));
@@ -252,7 +252,7 @@ await run({
       const parts = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit" }).format(new Date(made.next_run_at));
       assert.equal(parts, cron.startsWith("30") ? "06:30" : "09:00", `${timezone}: ${made.next_run_at}`);
       notes.push(`${timezone} ${made.next_run_at}`);
-      await expect(204, ONE, "DELETE", `/api/v2/schedules/${made.id}`, { token });
+      await expect(204, ONE, "DELETE", `/api/schedules/${made.id}`, { token });
     }
     return notes.join(", ");
   },
@@ -271,7 +271,7 @@ await run({
     const { token, schedules } = await prepared("Before", hooks, 1);
     const twice = await until("the old version to send something twice, or test b proves nothing", 150, async () =>
       [...counts(await calls())].filter(([, times]) => times > 1).length, 1000);
-    await expect(204, ONE, "DELETE", `/api/v2/schedules/${schedules[0].id}`, { token });
+    await expect(204, ONE, "DELETE", `/api/schedules/${schedules[0].id}`, { token });
     return `the old version sent ${(await calls()).length} times instead of 11, ${twice} of them more than once`;
   },
 });

@@ -16,7 +16,7 @@ async fn valid_tokens_pass_and_bad_ones_get_precise_401s() -> anyhow::Result<()>
     harness
         .seed("Ada", ActorKind::Carbon, "c:ada", None)
         .await?;
-    let me = "/api/v2/auth/me";
+    let me = "/api/auth/me";
 
     let ok = harness.bearer("Ada", ActorKind::Carbon, "c:ada")?;
     let (status, body) = harness.send("GET", me, Some(&ok), None, &[]).await?;
@@ -110,7 +110,7 @@ async fn id_tokens_and_tampered_tokens_never_sign_in() -> anyhow::Result<()> {
     ] {
         let bearer = format!("Bearer {token}");
         let (status, body) = harness
-            .send("GET", "/api/v2/auth/me", Some(&bearer), None, &[])
+            .send("GET", "/api/auth/me", Some(&bearer), None, &[])
             .await?;
         assert_eq!(
             (status, code(&body)),
@@ -121,7 +121,7 @@ async fn id_tokens_and_tampered_tokens_never_sign_in() -> anyhow::Result<()> {
 
     let bearer = format!("Bearer {token}");
     let (status, body) = harness
-        .send("GET", "/api/v2/auth/me", Some(&bearer), None, &[])
+        .send("GET", "/api/auth/me", Some(&bearer), None, &[])
         .await?;
     assert_eq!(status, StatusCode::OK, "the untouched token works: {body}");
     Ok(())
@@ -133,7 +133,7 @@ async fn an_unknown_key_refetches_the_jwks_once_and_accepts_a_rotated_key() -> a
     harness
         .seed("Ada", ActorKind::Carbon, "c:ada", None)
         .await?;
-    let me = "/api/v2/auth/me";
+    let me = "/api/auth/me";
     // Warm the cache with the first key.
     let (status, _) = harness
         .send(
@@ -216,7 +216,7 @@ async fn api_v1_is_retired_and_v2_is_the_only_contract() -> anyhow::Result<()> {
     let (status, body) = harness
         .send(
             "GET",
-            "/api/v2/schedules",
+            "/api/schedules",
             Some(&token),
             None,
             &[("x-remind-api-version", "1")],
@@ -229,7 +229,7 @@ async fn api_v1_is_retired_and_v2_is_the_only_contract() -> anyhow::Result<()> {
     let (status, body) = harness
         .send(
             "GET",
-            "/api/v2/schedules",
+            "/api/schedules",
             Some(&token),
             None,
             &[("x-remind-api-version", "2")],

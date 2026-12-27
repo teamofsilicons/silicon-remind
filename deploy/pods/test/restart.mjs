@@ -19,7 +19,7 @@ async function owner(name, hooks = HOOKS) {
   await stand("forget", {});
   const token = await signIn(silicon(name));
   for (const hook of hooks) {
-    await expect(201, API, "POST", "/api/v2/webhooks", { token, body: { endpoint_url: `http://hooks:9000/hook/${name}-${hook}?delay=2000` } });
+    await expect(201, API, "POST", "/api/webhooks", { token, body: { endpoint_url: `http://hooks:9000/hook/${name}-${hook}?delay=2000` } });
   }
   return token;
 }
@@ -99,7 +99,7 @@ await run({
     const { token, schedules } = load("Late");
     const start = Date.now();
     const executions = await delivered(API, token, schedules, 40);
-    await expect(204, API, "DELETE", `/api/v2/schedules/${schedules[5].id}`, { token });
+    await expect(204, API, "DELETE", `/api/schedules/${schedules[5].id}`, { token });
     const took = Date.now() - start;
     await pause(5000);
     const times = counts(await calls());
@@ -123,7 +123,7 @@ await run({
         const headers = { "idempotency-key": randomUUID() };
         const body = reminder(`saved ${own}`, { kind: "recurring", cron: "0 9 1 1 *" });
         await until(`reminder ${own}`, 60, async () => {
-          const answer = await call(API, "POST", "/api/v2/schedules", { token, body, headers }).catch(() => ({ status: 0 }));
+          const answer = await call(API, "POST", "/api/schedules", { token, body, headers }).catch(() => ({ status: 0 }));
           if (answer.status !== 201) failed += 1;
           return answer.status === 201;
         });
@@ -138,7 +138,7 @@ await run({
     for (const { account, token, own } of users) {
       const texts = [];
       for (let cursor = ""; cursor !== null;) {
-        const { body } = await expect(200, API, "GET", `/api/v2/schedules?limit=100&silicon_id=${account.id}${cursor && `&cursor=${encodeURIComponent(cursor)}`}`, { token });
+        const { body } = await expect(200, API, "GET", `/api/schedules?limit=100&silicon_id=${account.id}${cursor && `&cursor=${encodeURIComponent(cursor)}`}`, { token });
         texts.push(...body.items.map((item) => item.text));
         cursor = body.next_cursor ?? null;
       }

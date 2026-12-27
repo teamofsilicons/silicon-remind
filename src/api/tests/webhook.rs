@@ -104,7 +104,7 @@ async fn deliveries_need_a_fresh_valid_signature_and_apply_once() -> anyhow::Res
     // A sign-out ends every older token; the same event twice applies once.
     let token = harness.bearer("Ada", ActorKind::Carbon, "c:ada")?;
     let (status, _) = harness
-        .send("GET", "/api/v2/auth/me", Some(&token), None, &[])
+        .send("GET", "/api/auth/me", Some(&token), None, &[])
         .await?;
     assert_eq!(status, StatusCode::OK);
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
@@ -124,7 +124,7 @@ async fn deliveries_need_a_fresh_valid_signature_and_apply_once() -> anyhow::Res
         (StatusCode::OK, Some("duplicate"))
     );
     let (status, response) = harness
-        .send("GET", "/api/v2/auth/me", Some(&token), None, &[])
+        .send("GET", "/api/auth/me", Some(&token), None, &[])
         .await?;
     assert_eq!(
         (status, code(&response)),
@@ -145,7 +145,7 @@ async fn profiles_come_from_the_user_base_not_from_lookups() -> anyhow::Result<(
     // First sight of the account reads the lookup and the user base.
     let token = harness.bearer("Ada", ActorKind::Carbon, "c:ada")?;
     let (status, me) = harness
-        .send("GET", "/api/v2/auth/me", Some(&token), None, &[])
+        .send("GET", "/api/auth/me", Some(&token), None, &[])
         .await?;
     assert_eq!(
         (status, me["display_name"].as_str(), me["pfp_url"].as_str()),
@@ -178,7 +178,7 @@ async fn profiles_come_from_the_user_base_not_from_lookups() -> anyhow::Result<(
         (StatusCode::OK, Some("processed"))
     );
     let (_, me) = harness
-        .send("GET", "/api/v2/auth/me", Some(&token), None, &[])
+        .send("GET", "/api/auth/me", Some(&token), None, &[])
         .await?;
     assert_eq!(me["display_name"], "Ada Lovelace");
     Ok(())
@@ -210,7 +210,7 @@ async fn an_account_first_looked_up_gets_its_profile_when_it_signs_in() -> anyho
     let (status, grant) = harness
         .send(
             "POST",
-            "/api/v2/viewers",
+            "/api/viewers",
             Some(&scout),
             Some(json!({"id": "c:zed"})),
             &[],
@@ -224,7 +224,7 @@ async fn an_account_first_looked_up_gets_its_profile_when_it_signs_in() -> anyho
         .await;
     let zed = harness.bearer("Zed", ActorKind::Carbon, "c:zed")?;
     let (status, me) = harness
-        .send("GET", "/api/v2/auth/me", Some(&zed), None, &[])
+        .send("GET", "/api/auth/me", Some(&zed), None, &[])
         .await?;
     assert_eq!(
         (status, me["display_name"].as_str(), me["pfp_url"].as_str()),

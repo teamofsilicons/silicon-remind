@@ -36,7 +36,7 @@ async fn browser_can_preflight_and_read_auth_errors() -> anyhow::Result<()> {
             .oneshot(
                 Request::builder()
                     .method("OPTIONS")
-                    .uri(format!("/api/v2/{route}"))
+                    .uri(format!("/api/{route}"))
                     .header("origin", "https://frontend.example")
                     .header("access-control-request-method", verb)
                     .header(
@@ -64,7 +64,7 @@ async fn browser_can_preflight_and_read_auth_errors() -> anyhow::Result<()> {
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v2/schedules")
+                .uri("/api/schedules")
                 .header("origin", "https://frontend.example")
                 .body(Body::empty())?,
         )
@@ -75,7 +75,7 @@ async fn browser_can_preflight_and_read_auth_errors() -> anyhow::Result<()> {
 }
 
 pub(super) async fn create_due(h: &Harness, token: &str, key: &str) -> anyhow::Result<String> {
-    let (status, created) = h.send("POST", "/api/v2/schedules", Some(token),
+    let (status, created) = h.send("POST", "/api/schedules", Some(token),
         Some(json!({"text":"Check the build","kind":"one_time","timezone":"UTC","cron":"* * * * *"})),
         &[("idempotency-key",key)]).await?;
     ensure!(status == StatusCode::CREATED, "{created}");
@@ -86,7 +86,7 @@ pub(super) async fn create_due(h: &Harness, token: &str, key: &str) -> anyhow::R
     .bind(uuid::Uuid::parse_str(id)?)
     .execute(&h.pool)
     .await?;
-    Ok(format!("/api/v2/schedules/{id}/executions"))
+    Ok(format!("/api/schedules/{id}/executions"))
 }
 
 #[tokio::test]
@@ -99,11 +99,11 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
     let h = Harness::with_ting(true).await?;
     h.seed("One", ActorKind::Silicon, "si:one", None).await?;
     let token = h.bearer("One", ActorKind::Silicon, "si:one")?;
-    Mock::given(method("POST")).and(path("/v1/proofs/user-verification"))
+    Mock::given(method("POST")).and(path("/proofs/user-verification"))
         .and(body_partial_json(json!({"receiving_app":"ting","scopes":["subscriptions.register"],"subject_token":token.trim_start_matches("Bearer ")})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"proof_token":"sap_recipient"}))).expect(1).mount(&h.accounts).await;
     Mock::given(method("POST"))
-        .and(path("/v1/subscriptions"))
+        .and(path("/subscriptions"))
         .and(header("authorization", "Bearer sap_recipient"))
         .and(body_partial_json(json!({"app_id":"remind","for":"One"})))
         .respond_with(
@@ -114,14 +114,14 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
         .mount(&h.accounts)
         .await;
     Mock::given(method("POST"))
-        .and(path("/v1/proofs/app-verification"))
+        .and(path("/proofs/app-verification"))
         .and(body_partial_json(
             json!({"receiving_app":"ting","scopes":["tings.send"]}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"proof_token":"sap_sender"})))
         .mount(&h.accounts)
         .await;
-    Mock::given(method("POST")).and(path("/v1/tings")).and(header("authorization","Bearer sap_sender"))
+    Mock::given(method("POST")).and(path("/tings")).and(header("authorization","Bearer sap_sender"))
         .and(body_partial_json(json!({"type":"remind.reminderDue","for":"One","data":{"text":"Check the build","timezone":"UTC"}})))
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({"status":"accepted","id":"ting_id"}))).expect(2).mount(&h.accounts).await;
 
@@ -166,7 +166,7 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
     assert!(item["hook_event_id"].is_null());
 
     let record = h
-        .send("GET", "/api/v2/ting", Some(&token), None, &[])
+        .send("GET", "/api/ting", Some(&token), None, &[])
         .await?
         .1;
     assert!(record["registered_at"].is_string());
@@ -174,7 +174,7 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
     let (status, _) = h
         .send(
             "POST",
-            "/api/v2/webhooks",
+            "/api/webhooks",
             Some(&token),
             Some(json!({"endpoint_url":endpoint})),
             &[],
@@ -215,7 +215,7 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
         .context("missing captured deliveries")?;
     let sends: Vec<Value> = requests
         .iter()
-        .filter(|r| r.url.path() == "/v1/tings")
+        .filter(|r| r.url.path() == "/tings")
         .map(wiremock::Request::body_json)
         .collect::<Result<_, _>>()?;
     assert!(

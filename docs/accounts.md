@@ -182,7 +182,7 @@ Another app (the Silicon Interface, for example) reads an account's reminders wi
 Accounts User verification proof instead of an access token:
 
 ```http
-GET /api/v2/schedules
+GET /api/schedules
 Authorization: Proof sap_…
 X-Remind-API-Version: 2
 ```

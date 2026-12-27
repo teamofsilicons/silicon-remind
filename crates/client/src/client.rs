@@ -7,9 +7,9 @@ use url::Url;
 
 /// The production Remind backend ([`crate::endpoints::REMIND_BACKEND`]).
 pub const DEFAULT_URL: &str = crate::endpoints::REMIND_BACKEND;
-/// The API contract this client speaks (`/api/v2`, `X-Remind-API-Version: 2`).
+/// The API contract this client speaks (`/api`, `X-Remind-API-Version: 2`).
 pub const API_VERSION: u32 = 2;
-const PREFIX: &str = "/api/v2";
+const PREFIX: &str = "/api";
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// How a request proves who is calling.
@@ -144,7 +144,7 @@ impl Client {
         }
     }
 
-    /// A request to `/api/v2{path}` (or exactly `path` when it starts with `/api/versions` or
+    /// A request to `/api{path}` (or exactly `path` when it starts with `/api/versions` or
     /// `/health`).
     pub(crate) fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
         let full = if path.starts_with("/health") || path == "/api/versions" {

@@ -259,7 +259,7 @@ append-only redacted audit rows in the same transaction as their state change.
 `openapi.yaml` remains the public schedules contract and
 `API_DOCS.md` its explanation. The implementation covers its six operations and
 does not add legacy Glass `/crons` aliases or Interface CLI response shapes.
-Internal operational endpoints are mounted outside `/api/v1` and documented
+Internal operational endpoints are mounted outside `/api` and documented
 separately so they cannot accidentally become public product surface.
 Implementation interpretations and gap resolutions belong in this decision log,
 not in `UNDERSTANDING.md`.
@@ -424,7 +424,7 @@ schema evolution uses new forward-only migrations.
 Provisioned URLs must share the configured webhook origin, contain no userinfo,
 query, or fragment, and identify the exact global Silicon plus an uppercase
 six-hex routing key. Remind accepts webhook's canonical root path and its documented
-`/api/v1` compatibility alias, with optional trailing slash, but no other path.
+`/api` compatibility alias, with optional trailing slash, but no other path.
 For delivery it decodes the unpadded base64url characters after `whsec_` to the
 required 32-byte HMAC key and signs the exact serialized body. The execution UUID
 is the stable idempotency key, `occurred_at` equals the scheduled occurrence,
@@ -700,7 +700,7 @@ two-subscriber delivery evidence.
 Remind starts an unscoped IAM login with only the application ID and callback.
 IAM presents the organization grants. The backend uses silicon-iam-client 1.4.0
 to introspect the resulting token and expose its currently authorized identities
-through `GET /api/v1/auth/organizations`. The frontend selects one of those grants
+through `GET /api/auth/organizations`. The frontend selects one of those grants
 for ordinary organization-bound API requests and lets users switch in the sidebar.
 Session reload rechecks the grants, dropping a removed selection. Access tokens
 remain server-side, and every API request retains live IAM authorization checks.
@@ -715,7 +715,7 @@ D-033, D-035 and both 2026-09-08 entries; amends D-026 (destination secrets now 
 
 Remind now signs every request in with Silicon Accounts: one account per request with no shared groups, visibility
 from custodian data (a Silicon, its custodian and the custodian's other Silicons), explicit viewer grants and Silicon
-allow-lists for sharing, verification proofs for the Silicon Interface, contract 2 at `/api/v2`, and all existing
+allow-lists for sharing, verification proofs for the Silicon Interface, contract 2 at `/api`, and all existing
 data kept and re-keyed by `remind-migrate link-identities`. The full record of these decisions is
 `docs/migration/decisions.md`; the production steps are in `docs/migration/cutover.md`.
 
