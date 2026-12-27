@@ -74,6 +74,7 @@ checks them; a wrong one stops the program before it does any work. The default 
 | `REMIND_ENCRYPTION_KEYRING` | secret: the keys that encrypt webhook addresses and test environment keys |
 | `SILICON_TING_BACKEND_URL` | where Ting is. In development, Ting is off without it |
 | `REMIND_PROOF_ISSUERS` | which apps may read for an account with a proof |
+| `REMIND_REPORT_RECIPIENTS` | private: who gets bug reports by email, separated by commas. Empty: they are saved and wait |
 
 ## Where data is kept
 

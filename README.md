@@ -128,9 +128,9 @@ make run-worker
 ```
 
 Each binary loads `.env` from its working directory and every parent. The API and the worker's operational listener
-both expose `/health/live`, `/health/ready` and `/metrics`. Readiness has a two-second deadline and checks the
+both expose `/health/live` and `/health/ready`. Readiness has a two-second deadline and checks the
 embedded migration ledger and critical schema fields, so a reachable but unmigrated or drifted database is not
-ready. The worker's metrics are the source for scheduler, delivery, retry and worker-error counters.
+ready. The worker also has `/metrics`, with counters for the scheduler, deliveries, retries and worker errors.
 
 ### Run against a local Silicon Accounts stack
 

@@ -17,6 +17,6 @@ Reports sent inside a test environment are `simulated`, stay inside it, and neve
 
 ## Configure the service
 
-Inject `REMIND_POSTMARK_SERVER_TOKEN` from the secret manager. Use a Postmark server that can send from `remind@teamofsilicons.com`, with its `outbound` transactional stream. The sender domain is DKIM and Return-Path verified. The implementation follows the [Postmark Email API](https://postmarkapp.com/developer/api/email-api). No token is exposed in the public client, website, documentation or error responses.
+Inject `REMIND_POSTMARK_SERVER_TOKEN` from the secret manager. Use a Postmark server that can send from `remind@teamofsilicons.com`, with its `outbound` transactional stream. The sender domain is DKIM and Return-Path verified. Set `REMIND_REPORT_RECIPIENTS` to who gets the reports: email addresses, separated by commas, at most 50. They are private, so keep them out of the code. Without them reports are saved and wait as `queued`, the worker's log says so at its start, and they go out once the setting is there. The implementation follows the [Postmark Email API](https://postmarkapp.com/developer/api/email-api). No token is exposed in the public client, website, documentation or error responses.
 
 Run migrations before updating API and worker; the migrator also brings every existing test-environment schema up to date through the test database migrator.

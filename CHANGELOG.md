@@ -2,6 +2,13 @@
 
 Changes to the Remind service, the `remind` CLI and the `silicon-remind-client` crate, which share one version.
 
+## Unreleased
+
+**The service**
+
+- `GET /metrics` is gone from the API, because its address is public. The worker keeps its own page.
+- Who gets bug reports by email is a setting of the worker, `REMIND_REPORT_RECIPIENTS`, no longer part of the program.
+
 ## 0.8.0
 
 **You need this version: earlier ones call addresses that no longer answer.** If you were signed in with

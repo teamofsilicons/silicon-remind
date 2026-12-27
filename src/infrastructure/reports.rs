@@ -7,7 +7,6 @@ use uuid::Uuid;
 
 use crate::shutdown::Stopping;
 
-const RECIPIENTS: &str = "saketdev12@gmail.com,shubhastro2@gmail.com,bugs@teamofsilicons.com";
 #[derive(FromRow)]
 struct PendingReport {
     id: Uuid,
@@ -19,12 +18,21 @@ struct PendingReport {
     attempts: i32,
 }
 
-/// Mails queued bug reports until the process stops. A mail that is being sent is finished first.
+/// Mails queued bug reports to `recipients`, separated by commas, until the process stops. A mail
+/// that is being sent is finished first. Without recipients nothing is claimed: reports wait in the
+/// queue and go out once the setting is there.
 pub(crate) async fn run(
     pool: PgPool,
     token: SecretString,
+    recipients: &str,
     stopping: &Stopping,
 ) -> anyhow::Result<()> {
+    if recipients.is_empty() {
+        tracing::warn!(
+            "REMIND_REPORT_RECIPIENTS names nobody: bug reports are saved, but not emailed"
+        );
+        return Ok(());
+    }
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
@@ -37,8 +45,14 @@ pub(crate) async fn run(
             () = stopping.wait() => return Ok(()),
             _ = interval.tick() => {}
         }
-        if let Err(error) =
-            deliver_one(&pool, &http, &token, "https://api.postmarkapp.com/email").await
+        if let Err(error) = deliver_one(
+            &pool,
+            &http,
+            &token,
+            recipients,
+            "https://api.postmarkapp.com/email",
+        )
+        .await
         {
             tracing::error!(error=%error,"bug report queue unavailable");
         }
@@ -49,6 +63,7 @@ async fn deliver_one(
     pool: &PgPool,
     http: &reqwest::Client,
     token: &SecretString,
+    recipients: &str,
     endpoint: &str,
 ) -> anyhow::Result<()> {
     // Claim before external I/O, with a bounded lease recovered after worker failure.
@@ -59,7 +74,7 @@ async fn deliver_one(
     let response = http
         .post(endpoint)
         .header("X-Postmark-Server-Token", token.expose_secret())
-        .json(&payload(&report))
+        .json(&payload(&report, recipients))
         .send()
         .await;
     let (status, reason) = match response {
@@ -93,8 +108,8 @@ async fn deliver_one(
         .bind(report.id).bind(status).bind(reason).bind(report.attempts).execute(pool).await?;
     Ok(())
 }
-fn payload(report: &PendingReport) -> serde_json::Value {
-    json!({"From":"remind@teamofsilicons.com","To":RECIPIENTS,
+fn payload(report: &PendingReport, recipients: &str) -> serde_json::Value {
+    json!({"From":"remind@teamofsilicons.com","To":recipients,
         "Subject":format!("Remind bug report {}",report.id),
         "TextBody":format!("Report: {}\nReporter: {} ({}, Silicon Accounts uuid {})\n\n{}\n\nProposed fix: {}",report.id,report.reporter_id.as_deref().unwrap_or("unknown id"),report.reporter_kind.as_deref().unwrap_or("unknown kind"),report.actor_id,report.message,report.pr.as_deref().unwrap_or("none")),
         "MessageStream":"outbound","TrackOpens":false,"TrackLinks":"None",
@@ -106,7 +121,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_bug_report_recipients_and_plain_text_are_used() {
-        let value = payload(&PendingReport {
+        let report = PendingReport {
             id: Uuid::nil(),
             actor_id: "zQo".into(),
             reporter_id: Some("si:scout".into()),
@@ -114,9 +129,10 @@ mod tests {
             message: "<html> stays text".into(),
             pr: None,
             attempts: 1,
-        });
+        };
+        let value = payload(&report, "one@example.test,two@example.test");
         assert_eq!(value["From"], "remind@teamofsilicons.com");
-        assert_eq!(value["To"], RECIPIENTS);
+        assert_eq!(value["To"], "one@example.test,two@example.test");
         assert!(value.get("HtmlBody").is_none());
         assert_eq!(value["TrackOpens"], false);
         let body = value["TextBody"].as_str().unwrap_or_default();
@@ -130,7 +146,7 @@ mod delivery_tests {
     use super::*;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{header, method, path},
+        matchers::{body_partial_json, header, method, path},
     };
     #[tokio::test]
     async fn retries_real_queue_but_never_sends_simulated_reports() -> anyhow::Result<()> {
@@ -146,13 +162,25 @@ mod delivery_tests {
         Mock::given(method("POST"))
             .and(path("/email"))
             .and(header("X-Postmark-Server-Token", "test-token"))
+            .and(body_partial_json(json!({"To":"one@example.test"})))
             .respond_with(ResponseTemplate::new(503))
             .expect(1)
             .mount(&server)
             .await;
         let client = reqwest::Client::new();
         let token = SecretString::from("test-token");
-        deliver_one(&pool, &client, &token, &format!("{}/email", server.uri())).await?;
+        let endpoint = format!("{}/email", server.uri());
+        // Without recipients nothing is claimed, and it ends at once.
+        let stopping = Stopping::default();
+        let nobody = run(pool.clone(), token.clone(), "", &stopping);
+        tokio::time::timeout(Duration::from_secs(5), nobody).await??;
+        let untouched: (String, i32) =
+            sqlx::query_as("SELECT status,attempts FROM bug_reports WHERE id=$1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(untouched, ("queued".into(), 0));
+        deliver_one(&pool, &client, &token, "one@example.test", &endpoint).await?;
         let state: (String, i32) =
             sqlx::query_as("SELECT status,attempts FROM bug_reports WHERE id=$1")
                 .bind(id)
@@ -171,8 +199,8 @@ mod delivery_tests {
             .expect(1)
             .mount(&server)
             .await;
-        deliver_one(&pool, &client, &token, &format!("{}/email", server.uri())).await?;
-        deliver_one(&pool, &client, &token, &format!("{}/email", server.uri())).await?;
+        deliver_one(&pool, &client, &token, "one@example.test", &endpoint).await?;
+        deliver_one(&pool, &client, &token, "one@example.test", &endpoint).await?;
         let state: (String, i32) =
             sqlx::query_as("SELECT status,attempts FROM bug_reports WHERE id=$1")
                 .bind(id)

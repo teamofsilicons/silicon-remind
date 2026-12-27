@@ -246,8 +246,9 @@ them; migrations run through a separate binary and connection.
 
 Unprotected liveness and readiness endpoints are outside the versioned product
 API. Readiness verifies PostgreSQL with a short deadline. Prometheus-format
-metrics cover HTTP outcomes, materialized executions, webhook delivery outcomes,
-retry counts, and worker loop failures without actor IDs or reminder text.
+metrics cover materialized executions, webhook delivery outcomes, retry counts,
+and worker loop failures without actor IDs or reminder text. Only the worker
+serves them; the API's address is public, so it has none (27 December 2026).
 Mutations, lifecycle transitions, and internal destination changes create
 append-only redacted audit rows in the same transaction as their state change.
 

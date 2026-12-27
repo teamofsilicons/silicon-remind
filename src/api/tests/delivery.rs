@@ -64,7 +64,7 @@ impl Due {
             "test",
             now,
             4,
-            &state.metrics,
+            &Metrics::new(),
             &LeftOut::default(),
         )
         .await?;
@@ -362,19 +362,19 @@ async fn a_broken_reminder_stops_nobody_else() -> anyhow::Result<()> {
     };
     let before = rows().await?;
     let left_out = LeftOut::default();
+    let metrics = Metrics::new();
     let mut created = Vec::new();
     for _ in 0..4 {
         let now = state.repository.now().await?;
-        created.push(
-            materialize_due(&state.repository, "test", now, 1, &state.metrics, &left_out).await?,
-        );
+        created
+            .push(materialize_due(&state.repository, "test", now, 1, &metrics, &left_out).await?);
     }
     assert_eq!(
         created,
         [0, 0, 1, 0],
         "the broken ones fill no more batches"
     );
-    assert_eq!(state.metrics.reminders_left_out.get(), 2);
+    assert_eq!(metrics.reminders_left_out.get(), 2);
     assert_eq!(rows().await?, before);
     let made: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT schedule_id FROM executions")
         .fetch_all(&harness.pool)
@@ -384,8 +384,8 @@ async fn a_broken_reminder_stops_nobody_else() -> anyhow::Result<()> {
     // A new worker tries them again, also all in one batch.
     let now = state.repository.now().await?;
     let again = LeftOut::default();
-    materialize_due(&state.repository, "new", now, 100, &state.metrics, &again).await?;
-    assert_eq!(state.metrics.reminders_left_out.get(), 4);
+    materialize_due(&state.repository, "new", now, 100, &metrics, &again).await?;
+    assert_eq!(metrics.reminders_left_out.get(), 4);
     Ok(())
 }
 
@@ -467,7 +467,7 @@ async fn after_materializing(
     i64,
     String,
     Option<chrono::DateTime<chrono::Utc>>,
-    ApiState,
+    Metrics,
     Harness,
 )> {
     let harness = Harness::new().await?;
@@ -478,6 +478,7 @@ async fn after_materializing(
     let settings = Settings::for_tests(&harness.accounts.uri(), &harness.database.url)?;
     let state = ApiState::new(&settings, harness.pool.clone())?;
     create_due(&harness, &token, "repeating-reminder-key").await?;
+    let metrics = Metrics::new();
     for _ in 0..times {
         // As an edit leaves it: a new version, due at `due`.
         sqlx::query(
@@ -489,7 +490,7 @@ async fn after_materializing(
         .execute(&harness.pool)
         .await?;
         let left_out = LeftOut::default();
-        materialize_due(&state.repository, "test", now, 1, &state.metrics, &left_out).await?;
+        materialize_due(&state.repository, "test", now, 1, &metrics, &left_out).await?;
     }
     let made = sqlx::query_scalar("SELECT count(*) FROM executions")
         .fetch_one(&harness.pool)
@@ -497,7 +498,7 @@ async fn after_materializing(
     let (status, next) = sqlx::query_as("SELECT status, next_run_at FROM schedules")
         .fetch_one(&harness.pool)
         .await?;
-    Ok((made, status, next, state, harness))
+    Ok((made, status, next, metrics, harness))
 }
 
 /// 1 January on a Friday: 2027, and then 2038.
@@ -506,11 +507,11 @@ async fn a_repeating_reminder_goes_out_although_its_next_time_is_years_away() ->
 {
     let due = "2027-01-01T09:00:00Z".parse()?;
     let now = "2027-01-01T09:00:01Z".parse()?;
-    let (made, status, next, state, _harness) =
+    let (made, status, next, metrics, _harness) =
         after_materializing("0 9 */31 1 5", due, now, 1).await?;
     assert_eq!((made, status.as_str()), (1, "active"));
     assert_eq!(next, Some("2038-01-01T09:00:00Z".parse()?));
-    assert_eq!(state.metrics.reminders_left_out.get(), 0);
+    assert_eq!(metrics.reminders_left_out.get(), 0);
     Ok(())
 }
 
@@ -519,10 +520,10 @@ async fn a_repeating_reminder_goes_out_although_its_next_time_is_years_away() ->
 async fn the_last_time_of_a_repeating_reminder_goes_out() -> anyhow::Result<()> {
     let due = "2027-01-01T09:00:00Z".parse()?;
     let now = "2027-01-01T09:00:01Z".parse()?;
-    let (made, status, next, state, _harness) =
+    let (made, status, next, metrics, _harness) =
         after_materializing("0 9 30 2 *", due, now, 1).await?;
     assert_eq!((made, status.as_str(), next), (1, "paused", None));
-    assert_eq!(state.metrics.reminders_left_out.get(), 0);
+    assert_eq!(metrics.reminders_left_out.get(), 0);
     Ok(())
 }
 
@@ -532,10 +533,10 @@ async fn the_last_time_of_a_repeating_reminder_goes_out() -> anyhow::Result<()> 
 async fn the_same_time_again_after_an_edit_goes_on_without_a_second_send() -> anyhow::Result<()> {
     let due = "2027-01-01T09:00:00Z".parse()?;
     let now = "2027-01-01T09:00:01Z".parse()?;
-    let (made, status, next, state, _harness) =
+    let (made, status, next, metrics, _harness) =
         after_materializing("0 9 * * *", due, now, 2).await?;
     assert_eq!((made, status.as_str()), (1, "active"));
     assert_eq!(next, Some("2027-01-02T09:00:00Z".parse()?));
-    assert_eq!(state.metrics.reminders_left_out.get(), 0);
+    assert_eq!(metrics.reminders_left_out.get(), 0);
     Ok(())
 }

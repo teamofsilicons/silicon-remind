@@ -1,11 +1,6 @@
-//! Unauthenticated operational health and metrics endpoints.
+//! Unauthenticated operational health endpoints.
 
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderValue, StatusCode, header},
-    response::{IntoResponse as _, Response},
-};
+use axum::{Json, extract::State};
 use serde::Serialize;
 
 use crate::{api::ApiState, error::AppError, infrastructure::postgres};
@@ -55,24 +50,6 @@ pub async fn ready(State(state): State<ApiState>) -> Result<Json<HealthResponse>
         tests.health_check().await?;
     }
     Ok(live().await)
-}
-
-/// Prometheus text exposition without tenant- or reminder-bearing labels.
-///
-/// # Errors
-///
-/// Returns an internal error if metric text encoding fails.
-pub async fn metrics(State(state): State<ApiState>) -> Result<Response, AppError> {
-    let body = state
-        .metrics
-        .encode()
-        .map_err(|error| AppError::internal("metrics_encoding", error))?;
-    let mut response = (StatusCode::OK, body).into_response();
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
-    );
-    Ok(response)
 }
 
 /// Lightweight liveness/readiness payload.

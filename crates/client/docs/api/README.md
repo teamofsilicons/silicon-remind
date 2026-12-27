@@ -228,9 +228,9 @@ include `Retry-After`. `503` means Silicon Accounts or the database could not an
 never becomes a guessed identity.
 
 `/health/live` reports process liveness and `/health/ready` database readiness (no credential).
-`/metrics` is operational; restrict it by deployment networking. `POST /webhook/` (also
-`/webhook`) receives Silicon Accounts' signed account events (id and profile changes, custodian
-changes, sign-outs, access removal, deletion); it is not the subscription route `/api/v2/webhook`.
+`POST /webhook/` (also `/webhook`) receives Silicon Accounts' signed account events (id and profile
+changes, custodian changes, sign-outs, access removal, deletion); it is not the subscription route
+`/api/v2/webhook`.
 
 ## Contract negotiation
 

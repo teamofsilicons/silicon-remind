@@ -218,7 +218,9 @@ await run({
       assert.equal(wrong.status, 405, `DELETE ${path}`);
       done.get(operation).add("wrong input");
     }
-    for (const copy of COPIES) for (const path of ["/healthz", "/readyz", "/metrics"]) await expect(200, copy, "GET", path);
+    for (const copy of COPIES) for (const path of ["/healthz", "/readyz"]) await expect(200, copy, "GET", path);
+    // The counters are the worker's alone: this address is public.
+    for (const copy of COPIES) assert.equal((await call(copy, "GET", "/metrics")).status, 404, "/metrics is public");
     assert.equal((await call(COPIES[0], "GET", "/api/v1/schedules", { token: scout })).status, 410);
     assert.equal((await call(COPIES[0], "GET", "/api/v2/nothing", { token: scout })).status, 404);
 

@@ -32,15 +32,14 @@ What each event changes (a new id, a new custodian, a sign-out, removed access, 
 ## Health and metrics
 
 The API (`:8080` in the container) and the worker's operational listener (`REMIND_WORKER_OPERATIONAL_BIND_ADDR`,
-`:9090`) both serve:
+`:9090`, in a pod `:8080`) both serve:
 
 - `GET /health/live`: the process is up.
 - `GET /health/ready`: the database answers within two seconds and its migration ledger and critical schema fields
   match this build. A reachable but unmigrated database is not ready.
-- `GET /metrics`: Prometheus metrics. The worker's are the source for scheduler, delivery, retry and worker-error
-  counters.
 
-Only `/health/*` is public on the API host; keep `/metrics` and the worker's listener private (health probes and the
+The worker also serves `GET /metrics`: counters for the scheduler, deliveries, retries and worker errors, in Prometheus
+format. The API has no such page, because its address is public. Keep the worker's listener private (health probes and a
 metrics collector only). `GET /api/versions` is part of the public contract.
 
 ## Operator commands
