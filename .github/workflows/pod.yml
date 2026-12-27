@@ -4,7 +4,7 @@ name: Pod
 # when something changed that ends up in the image or tests it. The Rust tests are in ci.yml.
 on:
   push:
-    branches: [main, next/pods]
+    branches: [staging, next/pods]
     paths: &backend
       - src/**
       - crates/**
