@@ -1,8 +1,20 @@
 //! Unauthenticated operational health endpoints.
 
-use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Instant};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
 
-use axum::{Json, extract::{MatchedPath, Request, State}, middleware::Next, response::Response};
+use axum::{
+    Json,
+    extract::{MatchedPath, Request, State},
+    middleware::Next,
+    response::Response,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -33,7 +45,8 @@ impl HealthMetrics {
     }
 
     pub fn snapshot(&self) -> Value {
-        let (memory_used, memory_total) = (proc_kb("VmRSS"), proc_kb_from("/proc/meminfo", "MemTotal"));
+        let (memory_used, memory_total) =
+            (proc_kb("VmRSS"), proc_kb_from("/proc/meminfo", "MemTotal"));
         let (storage_used, storage_total) = std::process::Command::new("df")
             .args(["-Pk", "."])
             .output()
@@ -42,11 +55,18 @@ impl HealthMetrics {
             .and_then(|text| text.lines().last().map(str::to_owned))
             .and_then(|line| {
                 let fields: Vec<_> = line.split_whitespace().collect();
-                Some((fields.get(2)?.parse::<u64>().ok()? * 1024, fields.get(1)?.parse::<u64>().ok()? * 1024))
+                Some((
+                    fields.get(2)?.parse::<u64>().ok()? * 1024,
+                    fields.get(1)?.parse::<u64>().ok()? * 1024,
+                ))
             })
             .map(|(used, total)| (Some(used), Some(total)))
             .unwrap_or((None, None));
-        let requests_by_endpoint = self.requests_by_endpoint.lock().map(|counts| counts.clone()).unwrap_or_default();
+        let requests_by_endpoint = self
+            .requests_by_endpoint
+            .lock()
+            .map(|counts| counts.clone())
+            .unwrap_or_default();
         json!({
             "status": "ok",
             "service": "silicon-remind",
@@ -60,13 +80,20 @@ impl HealthMetrics {
     }
 }
 
-fn proc_kb(key: &str) -> Option<u64> { proc_kb_from("/proc/self/status", key) }
+fn proc_kb(key: &str) -> Option<u64> {
+    proc_kb_from("/proc/self/status", key)
+}
 
 fn proc_kb_from(path: &str, key: &str) -> Option<u64> {
-    std::fs::read_to_string(path).ok()?.lines().find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        (name == key).then(|| value.split_whitespace().next()?.parse::<u64>().ok()).flatten()
-    })
+    std::fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            (name == key)
+                .then(|| value.split_whitespace().next()?.parse::<u64>().ok())
+                .flatten()
+        })
 }
 
 /// Process liveness; does not contact dependencies.
@@ -85,9 +112,16 @@ pub async fn health(State(state): State<ApiState>) -> Json<Value> {
 
 pub async fn count_requests(State(state): State<ApiState>, req: Request, next: Next) -> Response {
     let raw_path = req.uri().path().to_owned();
-    let path = req.extensions().get::<MatchedPath>().map(|route| route.as_str().to_owned()).unwrap_or_else(|| "<unmatched>".to_owned());
+    let path = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|route| route.as_str().to_owned())
+        .unwrap_or_else(|| "<unmatched>".to_owned());
     let response = next.run(req).await;
-    if !matches!(raw_path.as_str(), "/health" | "/healthz" | "/readyz" | "/health/live" | "/health/ready") {
+    if !matches!(
+        raw_path.as_str(),
+        "/health" | "/healthz" | "/readyz" | "/health/live" | "/health/ready"
+    ) {
         state.health.record(&path);
     }
     response
