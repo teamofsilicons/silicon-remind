@@ -3,13 +3,13 @@
 For a standalone frontend, start with the [interface integration guide](interfaces.md).
 
 The production origin is `https://backend.remind.teamofsilicons.com`. Routes begin with
-`/api` (API contract 2); every request names it with `X-Remind-API-Version: 2`. JSON requests
+`/api/v2` (API contract 2); every request names it with `X-Remind-API-Version: 2`. JSON requests
 use `Content-Type: application/json`. Errors look like
 `{"error":{"code":"…","message":"…","hint":"…","request_id":"…"}}` (`hint` when there is a
 next step); quote the request id when reporting a problem. The OpenAPI document is
 [`openapi.yaml`](/openapi.yaml).
 
-Contract 1 (`/api`) is retired: every `/api` path answers `410 api_version_retired` with a
+Contract 1 (`/api/v1`) is retired: every `/api/v1` path answers `410 api_version_retired` with a
 pointer to v2.
 
 ## Authentication
@@ -26,10 +26,10 @@ keys (`iss`, `aud`, expiry). Every bearer request also requires Accounts to retu
 access token for client `remind`. An interface uses `apps["remind"].access_token` from Accounts.
 For first-party clients, sign-in happens directly with Accounts.
 
-- Carbons: the device flow (`POST {ACCOUNTS}/device/authorize` with `client_id=remind`, then
-  poll `POST {ACCOUNTS}/oauth/token`), as `remind login` does.
+- Carbons: the device flow (`POST {ACCOUNTS}/v1/device/authorize` with `client_id=remind`, then
+  poll `POST {ACCOUNTS}/v1/oauth/token`), as `remind login` does.
 - Silicons: a short-lived token from `silicon-accounts login --app remind -q`, exchanged at
-  `POST {ACCOUNTS}/oauth/token` with `grant_type=urn:silicon:params:oauth:grant-type:slt`,
+  `POST {ACCOUNTS}/v1/oauth/token` with `grant_type=urn:silicon:params:oauth:grant-type:slt`,
   `slt` and `client_id=remind`.
 - Websites: the hosted sign-in pages and a code exchange with Remind's app secret, on a server.
 
@@ -230,22 +230,22 @@ never becomes a guessed identity.
 `/health/live` reports process liveness and `/health/ready` database readiness (no credential).
 `POST /webhook/` (also `/webhook`) receives Silicon Accounts' signed account events (id and profile
 changes, custodian changes, sign-outs, access removal, deletion); it is not the subscription route
-`/api/webhook`.
+`/api/v2/webhook`.
 
 ## Contract negotiation
 
 `GET /api/versions` lists the contracts this server serves and their state. Send
-`X-Remind-API-Version: 2` with `/api` requests; an unsupported or conflicting selection answers
+`X-Remind-API-Version: 2` with `/api/v2` requests; an unsupported or conflicting selection answers
 `406` before anything runs, and the selected version comes back on the response. See the
 [version policy](../version-policy.md).
 
 ## Reports
 
-`POST /api/reports` takes `{"message":"steps, expected result, actual result","pr":null}` with
+`POST /api/v2/reports` takes `{"message":"steps, expected result, actual result","pr":null}` with
 your access token and an `Idempotency-Key`. Messages are at most 16,384 UTF-8 bytes, at most 10
 new reports per account per hour, and `pr` must link a pull request of this repository. It
 answers `202 {id, status, failure_reason}`; replaying the same key and body answers `200` with the
-same receipt, a different body `409`. `GET /api/reports/{id}` is visible only to the account
+same receipt, a different body `409`. `GET /api/v2/reports/{id}` is visible only to the account
 that sent it. Without the email transport configured, production answers `503`; inside a test
 environment reports are `simulated`.
 

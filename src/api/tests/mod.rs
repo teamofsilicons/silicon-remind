@@ -107,7 +107,7 @@ impl Harness {
             .mount(&accounts)
             .await;
         Mock::given(method("POST"))
-            .and(path("/oauth/introspect"))
+            .and(path("/v1/oauth/introspect"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
                 json!({"active": true, "client_id": "remind", "token_type": "access_token"}),
             ))
@@ -200,8 +200,8 @@ impl Harness {
             summary["custodian"] = json!({"uuid": custodian_uuid, "id": custodian_id});
         }
         for route in [
-            format!("/accounts/by-id/{id}"),
-            format!("/accounts/{uuid}"),
+            format!("/v1/accounts/by-id/{id}"),
+            format!("/v1/accounts/{uuid}"),
         ] {
             Mock::given(method("GET"))
                 .and(path(route))
@@ -256,7 +256,7 @@ impl Harness {
     /// Makes Silicon Accounts answer a user base read for a member of Remind.
     pub(super) async fn member(&self, uuid: &str, kind: ActorKind, id: &str, display_name: &str) {
         Mock::given(method("GET"))
-            .and(path(format!("/apps/remind/users/{uuid}")))
+            .and(path(format!("/v1/apps/remind/users/{uuid}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "membership_id": format!("remind:{uuid}"), "uuid": uuid, "kind": kind.as_str(),
                 "id": id, "display_name": display_name, "pfp_url": "https://example.test/pfp.png",

@@ -1,6 +1,6 @@
 /**
  * The browser's way to the app's service: same-origin calls to the API proxy, JSON in and out, errors as ApiError
- * (the service's code, message and hint). Paths are the service's own (`/items`); this sends them to `/api/items`,
+ * (the service's code, message and hint). Paths are the service's own (`/items`); this sends them to `/api/schedules` and forwards them through the backend `/api/v2` base,
  * where the server adds the bearer token from the sealed session. The browser never holds a token.
  *
  *   const items = await api.get<Item[]>("/items", { query: { q: "notes" } });

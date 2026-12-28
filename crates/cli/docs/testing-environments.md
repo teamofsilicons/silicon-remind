@@ -81,14 +81,14 @@ Use receivers made for testing, never production notification endpoints. Check
 Send the key in `X-Remind-Test-Key` together with your normal access token:
 
 ```sh
-curl https://backend.remind.teamofsilicons.com/api/schedules \
+curl https://backend.remind.teamofsilicons.com/api/v2/schedules \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "X-Remind-API-Version: 2" \
   -H "X-Remind-Test-Key: $REMIND_TEST_KEY"
 ```
 
-`GET /api/testing-environment` and `POST /api/testing-environment/cleanings` work with the
-key alone. Managing environments (`/api/test-environments…`) is a production action: a request
+`GET /api/v2/testing-environment` and `POST /api/v2/testing-environment/cleanings` work with the
+key alone. Managing environments (`/api/v2/test-environments…`) is a production action: a request
 there carrying the key is refused with `test_key_not_allowed_here`. Keep keys out of URLs and
 shell history (a protected curl config file works well).
 

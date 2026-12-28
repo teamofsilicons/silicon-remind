@@ -12,7 +12,7 @@ const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const KEY = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "EdDSA", use: "sig" };
 
 const accounts = new Map(); // uuid -> { uuid, kind, id, custodian }
-const proofs = new Map(); // proof token -> the answer of /proofs/verify
+const proofs = new Map(); // proof token -> the answer of /v1/proofs/verify
 const ended = new Set(); // access tokens that were signed out
 let calls = []; // every ting and webhook, in the order of arrival
 const lookups = new Map(); // uuid -> how often Remind asked for the account
@@ -60,18 +60,18 @@ async function answer(request, url, body) {
   if (path === "/.well-known/openid-configuration") {
     return [200, {
       issuer: ACCOUNTS, authorization_endpoint: `${ACCOUNTS}/authorize`,
-      token_endpoint: `${ACCOUNTS}/oauth/token`, jwks_uri: `${ACCOUNTS}/.well-known/jwks.json`,
+      token_endpoint: `${ACCOUNTS}/v1/oauth/token`, jwks_uri: `${ACCOUNTS}/.well-known/jwks.json`,
     }];
   }
   if (path === "/.well-known/jwks.json") return [200, { keys: [KEY] }];
-  if (path === "/oauth/introspect") {
+  if (path === "/v1/oauth/introspect") {
     const asked = new URLSearchParams(body.toString()).get("token") ?? json.token;
     return [200, ended.has(asked) ? { active: false } : { active: true, client_id: "remind", token_type: "access_token" }];
   }
-  if (path === "/proofs/verify") {
+  if (path === "/v1/proofs/verify") {
     return [200, proofs.get(json.proof_token) ?? { valid: false, expires_at: null }];
   }
-  if (path === "/proofs/user-verification" || path === "/proofs/app-verification") {
+  if (path === "/v1/proofs/user-verification" || path === "/v1/proofs/app-verification") {
     const kind = path.endsWith("user-verification") ? "user_verification" : "app_verification";
     return [201, {
       proof_id: `prf_${randomUUID()}`, kind, proof_token: `sap_${randomUUID()}`,
@@ -91,16 +91,16 @@ async function answer(request, url, body) {
     if (!account) return notFound;
     return [200, {
       membership_id: `remind:${account.uuid}`, uuid: account.uuid, kind: account.kind, id: account.id,
-      display_name: account.name, pfp_url: "https://accounts.teamofsilicons.com/photos/a.png", status: "active",
+      display_name: account.name, pfp_url: "https://accounts.teamofsilicons.com/v1/photos/a.png", status: "active",
       account_status: "active", source: "signin", granted_scopes: ["profile"], external_id: null,
       first_signed_in_at: null, last_signed_in_at: null,
     }];
   }
 
   // Ting
-  if (path === "/subscriptions") return [200, { app_id: json.app_id, for: json.for, active: true }];
-  if (path === "/apps/remind/types") return [200, { type: json.type, schema: json.schema }];
-  if (path === "/tings") {
+  if (path === "/v1/subscriptions") return [200, { app_id: json.app_id, for: json.for, active: true }];
+  if (path === "/v1/apps/remind/types") return [200, { type: json.type, schema: json.schema }];
+  if (path === "/v1/tings") {
     await record("ting", json.for, json.key, request, body);
     return [200, { id: randomUUID(), status: "accepted" }];
   }

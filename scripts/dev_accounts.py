@@ -13,11 +13,11 @@
     http://127.0.0.1:<base+3>/hook;
   - remind-api on 127.0.0.1:<base+1> and remind-worker (operational listener on 127.0.0.1:<base+2>);
 and points Remind's app webhook at Silicon Accounts to http://127.0.0.1:<base+1>/webhook/ with Remind's own app
-credentials (PUT /apps/remind/webhook, every update). The URL that was there before is kept in
+credentials (PUT /v1/apps/remind/webhook, every update). The URL that was there before is kept in
 <dir>/webhook-previous.json and put back by `down`. The webhook's signing secret reaches the service only through
 its environment: the one the stack file seeded, or one Silicon Accounts generated (kept in <dir>/webhook-secret,
 mode 0600, never in git). After a (re)start, a test ping proves that deliveries arrive and verify; a secret that no
-longer matches is replaced (POST /apps/remind/webhook/generate-secret) and the API restarted.
+longer matches is replaced (POST /v1/apps/remind/webhook/generate-secret) and the API restarted.
 
 Configuration (environment):
   REMIND_TEST_STACK    JSON file describing the stack (the Silicon Accounts testkit's shape): accounts_public_url,
@@ -378,18 +378,18 @@ def accounts(cfg, method, path, body=None):
 
 def point_webhook(cfg):
     """Points Remind's webhook at the local API (every update), remembering the URL that was there."""
-    status, current = accounts(cfg, "GET", f"/apps/{APP_ID}/webhook")
+    status, current = accounts(cfg, "GET", f"/v1/apps/{APP_ID}/webhook")
     if status != 200:
-        raise Failure(f"GET /apps/{APP_ID}/webhook answered {status} {error_code(current)}: is the app secret right?")
+        raise Failure(f"GET /v1/apps/{APP_ID}/webhook answered {status} {error_code(current)}: is the app secret right?")
     previous = cfg.dir / "webhook-previous.json"
     if current.get("url") != cfg.webhook_url and not previous.exists():
         previous.parent.mkdir(parents=True, exist_ok=True)
         previous.write_text(json.dumps({"url": current.get("url"), "events": current.get("events")}))
     if current.get("url") == cfg.webhook_url and current.get("events") is None and current.get("secret_set"):
         return "already pointed here"
-    status, answer = accounts(cfg, "PUT", f"/apps/{APP_ID}/webhook", {"url": cfg.webhook_url, "events": None})
+    status, answer = accounts(cfg, "PUT", f"/v1/apps/{APP_ID}/webhook", {"url": cfg.webhook_url, "events": None})
     if status != 200:
-        raise Failure(f"PUT /apps/{APP_ID}/webhook answered {status} {error_code(answer)}: {answer}")
+        raise Failure(f"PUT /v1/apps/{APP_ID}/webhook answered {status} {error_code(answer)}: {answer}")
     if answer.get("secret"):
         write_private(cfg.dir / "webhook-secret", answer["secret"])
         return "pointed here with a new secret"
@@ -397,7 +397,7 @@ def point_webhook(cfg):
 
 
 def new_webhook_secret(cfg):
-    status, answer = accounts(cfg, "POST", f"/apps/{APP_ID}/webhook/generate-secret", {})
+    status, answer = accounts(cfg, "POST", f"/v1/apps/{APP_ID}/webhook/generate-secret", {})
     if status != 200 or not (answer or {}).get("secret"):
         raise Failure(f"generate-secret answered {status} {error_code(answer)}")
     write_private(cfg.dir / "webhook-secret", answer["secret"])
@@ -405,13 +405,13 @@ def new_webhook_secret(cfg):
 
 def ping_reaches_service(cfg, seconds=30):
     """Queues a test ping and returns (delivered?, detail) from the delivery's own record at Silicon Accounts."""
-    status, queued = accounts(cfg, "POST", f"/apps/{APP_ID}/webhook/test", {})
+    status, queued = accounts(cfg, "POST", f"/v1/apps/{APP_ID}/webhook/test", {})
     if status != 202:
         raise Failure(f"webhook test answered {status} {error_code(queued)}: {queued}")
     delivery = queued["delivery_id"]
     deadline = time.time() + seconds
     while time.time() < deadline:
-        status, record = accounts(cfg, "GET", f"/apps/{APP_ID}/webhook/deliveries/{delivery}")
+        status, record = accounts(cfg, "GET", f"/v1/apps/{APP_ID}/webhook/deliveries/{delivery}")
         if status == 200 and record.get("status") == "delivered":
             return True, f"ping {queued['event_id']} delivered"
         if status == 200 and record.get("last_status") is not None and record.get("status") != "delivered":
@@ -425,14 +425,14 @@ def give_webhook_back(cfg):
     if not previous.exists():
         return "nothing to give back"
     saved = json.loads(previous.read_text())
-    status, current = accounts(cfg, "GET", f"/apps/{APP_ID}/webhook")
+    status, current = accounts(cfg, "GET", f"/v1/apps/{APP_ID}/webhook")
     if status == 200 and current.get("url") != cfg.webhook_url:
         previous.unlink()
         return f"left as is: it points at {current.get('url')} now, not here"
     if not saved.get("url"):
         previous.unlink()
         return "left pointing here: there was no URL before"
-    status, answer = accounts(cfg, "PUT", f"/apps/{APP_ID}/webhook", {"url": saved["url"], "events": saved.get("events")})
+    status, answer = accounts(cfg, "PUT", f"/v1/apps/{APP_ID}/webhook", {"url": saved["url"], "events": saved.get("events")})
     if status != 200:
         raise Failure(f"could not put the webhook URL back ({status} {error_code(answer)}); {previous} keeps it")
     previous.unlink()
@@ -525,7 +525,7 @@ def status_of(cfg):
     for name, port in zip(SERVICES, (cfg.receiver_port, cfg.api_port, cfg.worker_port)):
         services[name] = {"pid": running(cfg, name), "port": port, "listening": port_open(port)}
     try:
-        status, hook = accounts(cfg, "GET", f"/apps/{APP_ID}/webhook")
+        status, hook = accounts(cfg, "GET", f"/v1/apps/{APP_ID}/webhook")
         webhook = {"url": hook.get("url"), "events": hook.get("events"), "points_here": hook.get("url") == cfg.webhook_url} \
             if status == 200 else {"error": status}
     except Failure as error:

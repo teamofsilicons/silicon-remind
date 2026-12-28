@@ -61,7 +61,7 @@ async fn listed(
     extra: &[(&str, &str)],
 ) -> anyhow::Result<Vec<Value>> {
     let (status, body) = harness
-        .send("GET", "/api/schedules", Some(token), None, extra)
+        .send("GET", "/api/v2/schedules", Some(token), None, extra)
         .await?;
     anyhow::ensure!(status == StatusCode::OK, "list answered {status}: {body}");
     Ok(body["items"].as_array().cloned().unwrap_or_default())
@@ -80,7 +80,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
     let (status, created) = harness
         .send(
             "POST",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some(&cast.one),
             Some(reminder()),
             &key,
@@ -100,7 +100,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
     let (status, body) = harness
         .send(
             "POST",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some(&cast.ada),
             Some(reminder()),
             &[("idempotency-key", "carbon-create-1")],
@@ -120,7 +120,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
     ] {
         assert_eq!(listed(&harness, token, &[]).await?.len(), expected);
     }
-    let one_url = format!("/api/schedules/{id}");
+    let one_url = format!("/api/v2/schedules/{id}");
     let (status, _) = harness
         .send("GET", &one_url, Some(&cast.zed), None, &[])
         .await?;
@@ -142,7 +142,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
     let (status, filtered) = harness
         .send(
             "GET",
-            "/api/schedules?silicon_id=si:two",
+            "/api/v2/schedules?silicon_id=si:two",
             Some(&cast.ada),
             None,
             &[],
@@ -184,7 +184,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
     let (status, body) = harness
         .send(
             "PATCH",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some(&cast.two),
             Some(bulk.clone()),
             &[("idempotency-key", "sibling-bulk-1")],
@@ -197,7 +197,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
     let (status, body) = harness
         .send(
             "PATCH",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some(&cast.one),
             Some(bulk),
             &[("idempotency-key", "owner-bulk-1")],
@@ -220,7 +220,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
 
     // Silicons the caller sees, with the relation that explains why.
     let (_, silicons) = harness
-        .send("GET", "/api/silicons", Some(&cast.ada), None, &[])
+        .send("GET", "/api/v2/silicons", Some(&cast.ada), None, &[])
         .await?;
     let relations = silicons["items"]
         .as_array()
@@ -243,7 +243,7 @@ async fn reminders_follow_owner_custodian_sibling_and_outsider_rules() -> anyhow
         ]
     );
     let (_, mine) = harness
-        .send("GET", "/api/silicons", Some(&cast.two), None, &[])
+        .send("GET", "/api/v2/silicons", Some(&cast.two), None, &[])
         .await?;
     assert_eq!(mine["items"].as_array().map(Vec::len), Some(2));
 
@@ -273,7 +273,7 @@ async fn subscriptions_are_managed_by_the_silicon_and_listed_by_its_custodian() 
     let (status, created) = harness
         .send(
             "POST",
-            "/api/webhooks",
+            "/api/v2/webhooks",
             Some(&cast.one),
             Some(hook.clone()),
             &[],
@@ -288,7 +288,7 @@ async fn subscriptions_are_managed_by_the_silicon_and_listed_by_its_custodian() 
         (Some("si:one"), Some("One"))
     );
     let (status, body) = harness
-        .send("POST", "/api/webhooks", Some(&cast.ada), Some(hook), &[])
+        .send("POST", "/api/v2/webhooks", Some(&cast.ada), Some(hook), &[])
         .await?;
     assert_eq!(
         (status, code(&body)),
@@ -296,7 +296,7 @@ async fn subscriptions_are_managed_by_the_silicon_and_listed_by_its_custodian() 
     );
 
     let (status, listed) = harness
-        .send("GET", "/api/webhooks", Some(&cast.ada), None, &[])
+        .send("GET", "/api/v2/webhooks", Some(&cast.ada), None, &[])
         .await?;
     assert_eq!(status, StatusCode::OK);
     let items = listed["items"].as_array().cloned().unwrap_or_default();
@@ -312,7 +312,7 @@ async fn subscriptions_are_managed_by_the_silicon_and_listed_by_its_custodian() 
     let (status, body) = harness
         .send(
             "GET",
-            "/api/webhooks?silicon_id=si:one",
+            "/api/v2/webhooks?silicon_id=si:one",
             Some(&cast.zed),
             None,
             &[],
@@ -327,7 +327,7 @@ async fn subscriptions_are_managed_by_the_silicon_and_listed_by_its_custodian() 
     let (status, _) = harness
         .send(
             "DELETE",
-            &format!("/api/webhooks/{id}"),
+            &format!("/api/v2/webhooks/{id}"),
             Some(&cast.two),
             None,
             &[],
@@ -337,7 +337,7 @@ async fn subscriptions_are_managed_by_the_silicon_and_listed_by_its_custodian() 
     let (status, _) = harness
         .send(
             "DELETE",
-            &format!("/api/webhooks/{id}"),
+            &format!("/api/v2/webhooks/{id}"),
             Some(&cast.one),
             None,
             &[],
@@ -358,7 +358,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     harness
         .send(
             "POST",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some(&cast.one),
             Some(reminder()),
             &[("idempotency-key", "share-reminder-1")],
@@ -368,7 +368,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, grant) = harness
         .send(
             "POST",
-            "/api/viewers",
+            "/api/v2/viewers",
             Some(&cast.one),
             Some(json!({"id": "c:zed"})),
             &[],
@@ -379,7 +379,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, body) = harness
         .send(
             "POST",
-            "/api/viewers",
+            "/api/v2/viewers",
             Some(&cast.ada),
             Some(json!({"id": "c:zed"})),
             &[],
@@ -392,7 +392,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, _) = harness
         .send(
             "POST",
-            "/api/viewers",
+            "/api/v2/viewers",
             Some(&cast.ada),
             Some(json!({"id": "c:zed", "silicon_id": "si:one"})),
             &[],
@@ -406,7 +406,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, body) = harness
         .send(
             "POST",
-            "/api/viewers",
+            "/api/v2/viewers",
             Some(&cast.zed),
             Some(json!({"id": "c:ada", "silicon_id": "si:one"})),
             &[],
@@ -421,7 +421,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, body) = harness
         .send(
             "POST",
-            "/api/viewers",
+            "/api/v2/viewers",
             Some(&cast.one),
             Some(json!({"id": "si:eve"})),
             &[],
@@ -434,7 +434,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, _) = harness
         .send(
             "POST",
-            "/api/allowed-accounts",
+            "/api/v2/allowed-accounts",
             Some(&cast.eve),
             Some(json!({"id": "si:one"})),
             &[],
@@ -444,7 +444,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, _) = harness
         .send(
             "POST",
-            "/api/viewers",
+            "/api/v2/viewers",
             Some(&cast.one),
             Some(json!({"id": "si:eve"})),
             &[],
@@ -453,7 +453,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(listed(&harness, &cast.eve, &[]).await?.len(), 1);
     let (_, viewers) = harness
-        .send("GET", "/api/viewers", Some(&cast.eve), None, &[])
+        .send("GET", "/api/v2/viewers", Some(&cast.eve), None, &[])
         .await?;
     assert_eq!(viewers["received"].as_array().map(Vec::len), Some(1));
 
@@ -461,7 +461,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, _) = harness
         .send(
             "DELETE",
-            "/api/allowed-accounts/si:one",
+            "/api/v2/allowed-accounts/si:one",
             Some(&cast.eve),
             None,
             &[],
@@ -472,7 +472,7 @@ async fn sharing_reaches_carbons_freely_and_silicons_only_when_allowed() -> anyh
     let (status, _) = harness
         .send(
             "DELETE",
-            "/api/viewers/c:zed",
+            "/api/v2/viewers/c:zed",
             Some(&cast.one),
             None,
             &[],
@@ -494,7 +494,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, created) = harness
         .send(
             "POST",
-            "/api/test-environments",
+            "/api/v2/test-environments",
             Some(&cast.one),
             Some(json!({"name": "staging"})),
             &[],
@@ -509,7 +509,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (_, listed_by_ada) = harness
         .send(
             "GET",
-            "/api/test-environments",
+            "/api/v2/test-environments",
             Some(&cast.ada),
             None,
             &[],
@@ -519,7 +519,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, _) = harness
         .send(
             "GET",
-            &format!("/api/test-environments/{id}/key"),
+            &format!("/api/v2/test-environments/{id}/key"),
             Some(&cast.two),
             None,
             &[],
@@ -529,7 +529,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, body) = harness
         .send(
             "POST",
-            &format!("/api/test-environments/{id}/key-rotations"),
+            &format!("/api/v2/test-environments/{id}/key-rotations"),
             Some(&cast.two),
             None,
             &[],
@@ -542,7 +542,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, rotated) = harness
         .send(
             "POST",
-            &format!("/api/test-environments/{id}/key-rotations"),
+            &format!("/api/v2/test-environments/{id}/key-rotations"),
             Some(&cast.ada),
             None,
             &[],
@@ -556,7 +556,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, _) = harness
         .send(
             "GET",
-            &format!("/api/test-environments/{id}"),
+            &format!("/api/v2/test-environments/{id}"),
             Some(&cast.zed),
             None,
             &[],
@@ -572,7 +572,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, sandboxed) = harness
         .send(
             "POST",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some(&cast.one),
             Some(reminder()),
             &in_test,
@@ -591,7 +591,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
         "test data stays out of production"
     );
     let sandbox_url = format!(
-        "/api/schedules/{}",
+        "/api/v2/schedules/{}",
         sandboxed["id"].as_str().unwrap_or_default()
     );
     let (status, body) = harness
@@ -613,7 +613,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, body) = harness
         .send(
             "POST",
-            "/api/viewers",
+            "/api/v2/viewers",
             Some(&cast.one),
             Some(json!({"id": "c:zed"})),
             &[("x-remind-test-key", key.as_str())],
@@ -626,7 +626,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, current) = harness
         .send(
             "GET",
-            "/api/testing-environment",
+            "/api/v2/testing-environment",
             None,
             None,
             &[("x-remind-test-key", key.as_str())],
@@ -639,7 +639,7 @@ async fn test_environments_belong_to_accounts_and_open_with_their_key() -> anyho
     let (status, body) = harness
         .send(
             "GET",
-            "/api/testing-environment",
+            "/api/v2/testing-environment",
             Some(&cast.one),
             None,
             &[],
@@ -667,14 +667,14 @@ async fn reminders_filter_by_canonical_uuid_and_keep_outsiders_out() -> anyhow::
     let (status, _) = harness
         .send(
             "POST",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some(&owner),
             Some(reminder()),
             &[("idempotency-key", "canonical-filter-create")],
         )
         .await?;
     assert_eq!(status, StatusCode::CREATED);
-    let url = format!("/api/schedules?silicon_id={uuid}");
+    let url = format!("/api/v2/schedules?silicon_id={uuid}");
     let (status, body) = harness.send("GET", &url, Some(&owner), None, &[]).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["items"].as_array().map(Vec::len), Some(1));

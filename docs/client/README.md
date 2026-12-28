@@ -11,7 +11,7 @@ silicon-remind-client = "0.7"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Rust 1.98 or newer. Version 0.6 speaks Remind's API contract 2 (`/api`) and signs in with
+Rust 1.98 or newer. Version 0.6 speaks Remind's API contract 2 (`/api/v2`) and signs in with
 Silicon Accounts; 0.5 and earlier spoke the retired contract 1.
 
 ## Two parts

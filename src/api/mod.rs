@@ -188,14 +188,14 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         .route("/webhook", post(handlers::accounts_webhook::receive))
         .route("/webhook/", post(handlers::accounts_webhook::receive))
         .route(
-            "/api/testing-environment",
+            "/api/v2/testing-environment",
             get(handlers::testing::test_only),
         )
         .route(
-            "/api/testing-environment/cleanings",
+            "/api/v2/testing-environment/cleanings",
             post(handlers::testing::test_only),
         )
-        .nest("/api", public_api)
+        .nest("/api/v2", public_api)
         .fallback(handlers::not_found)
         .method_not_allowed_fallback(handlers::method_not_allowed)
         .layer(axum_middleware::from_fn_with_state(

@@ -238,10 +238,10 @@ class People:
         address in 10 minutes, and each new Carbon's hosted sign-in already spends 3)."""
         if role not in self.silicons and via_session:
             handle = f"remind-e2e-{role}-{self.suffix}"
-            status, made = self.run.accounts_me("POST", "/me/silicons", self.carbon_first_party(custodian),
+            status, made = self.run.accounts_me("POST", "/v1/me/silicons", self.carbon_first_party(custodian),
                                                 {"id": f"si:{handle}", "display_name": handle})
             if status != 201:
-                raise dev_accounts.Failure(f"POST /me/silicons answered {status} {code(made)}")
+                raise dev_accounts.Failure(f"POST /v1/me/silicons answered {status} {code(made)}")
             custodian_account = self.carbons.get(custodian, {})
             self.silicons[role] = {"uuid": made["silicon"]["uuid"], "id": made["silicon"]["id"], "stk": made["stk"],
                                    "custodian": {"uuid": custodian_account.get("uuid"), "id": custodian_account.get("id")}}
@@ -339,13 +339,13 @@ def replay(run, item):
     one more duplicate. Returns (sent, answered as a duplicate, detail)."""
     before = len(outcomes_logged(run, outcome="duplicate"))
     replays_before = item.get("manual_replays", 0)
-    status, answer = run.accounts_app("POST", "/apps/remind/webhook/replay", {"delivery_ids": [item["id"]]})
+    status, answer = run.accounts_app("POST", "/v1/apps/remind/webhook/replay", {"delivery_ids": [item["id"]]})
     sent = status == 200 and item["id"] in (answer or {}).get("replayed", [])
     if not sent:
         return False, False, (status, answer)
 
     def delivered_again():
-        st, record = run.call("GET", f"{run.cfg.accounts_api_url}/apps/remind/webhook/deliveries/{item['id']}",
+        st, record = run.call("GET", f"{run.cfg.accounts_api_url}/v1/apps/remind/webhook/deliveries/{item['id']}",
                               basic=("remind", run.stack["apps"]["remind"]["app_secret"]), show=False)
         done = (st == 200 and record.get("manual_replays", 0) > replays_before and record.get("status") == "delivered"
                 and record.get("last_status") == 200 and len(outcomes_logged(run, outcome="duplicate")) > before)
@@ -361,7 +361,7 @@ def replay(run, item):
 def find_delivery(run, event_type, account_uuid, newer_than=None, seconds=30):
     """The newest delivery of `event_type` about `account_uuid` at Silicon Accounts, once it is delivered."""
     def probe():
-        status, page = run.call("GET", f"{run.cfg.accounts_api_url}/apps/remind/webhook/deliveries?limit=50",
+        status, page = run.call("GET", f"{run.cfg.accounts_api_url}/v1/apps/remind/webhook/deliveries?limit=50",
                                 basic=("remind", run.stack["apps"]["remind"]["app_secret"]), show=False)
         if status != 200:
             return False, (status, page)
@@ -418,7 +418,7 @@ def scenario_1(run, people, state):
               (status, code(shown)))
     status, body = run.remind_api("GET", "/schedules", bearer, headers={"X-Remind-Test-Key": key})
     run.check("the old key no longer opens the environment", status in (401, 403, 404), (status, body))
-    status, body = run.call("POST", f"{run.cfg.api_url}/api/testing-environment/cleanings",
+    status, body = run.call("POST", f"{run.cfg.api_url}/api/v2/testing-environment/cleanings",
                             headers={"X-Remind-Test-Key": new_key})
     run.check("anyone holding the key can clean the environment", status == 204, (status, body))
 
@@ -784,7 +784,7 @@ def scenario_5(run, people, state):
 
     # The custodian changes the Silicon's id; Remind hears account.id_changed and shows the new id.
     new_id = f"si:remind-e2e-s1x-{people.suffix}"
-    status, view = run.accounts_me("POST", f"/me/silicons/{s1['uuid']}/id", people.carbon_first_party("c1"),
+    status, view = run.accounts_me("POST", f"/v1/me/silicons/{s1['uuid']}/id", people.carbon_first_party("c1"),
                                    {"id": new_id})
     run.check(f"the custodian changes {s1['id']} to {new_id} at Silicon Accounts", status == 200, (status, view))
     if status == 200:
@@ -813,12 +813,12 @@ def scenario_5(run, people, state):
     # tells an app only about accounts that signed in to it, so the Silicon uses Remind first.
     status, me = run.remind_api("GET", "/auth/me", people.bearer("s2"))
     run.check(f"{s2['id']} is signed in to Remind", status == 200 and me.get("uuid") == s2["uuid"], (status, me))
-    status, request = run.accounts_me("POST", f"/me/silicons/{s2['uuid']}/transfer", people.carbon_first_party("c1"),
+    status, request = run.accounts_me("POST", f"/v1/me/silicons/{s2['uuid']}/transfer", people.carbon_first_party("c1"),
                                       {"to": c2["id"]})
     accepted = None
     if status == 201:
         request_id = (request.get("request") or request)["id"]
-        accepted, _ = run.accounts_me("POST", f"/me/custodian-requests/{request_id}/accept",
+        accepted, _ = run.accounts_me("POST", f"/v1/me/custodian-requests/{request_id}/accept",
                                       people.carbon_first_party("c2"), {})
     run.check(f"{c1['id']} transfers {s2['id']} to {c2['id']}, who accepts", status == 201 and accepted == 204,
               (status, request, accepted))
@@ -915,7 +915,7 @@ def remove_app(run, people, state):
 def profile_change(run, people):
     """account.updated: a new display name at Silicon Accounts reaches Remind."""
     name = f"Remind E2E Carbon {people.suffix}"
-    status, body = run.accounts_me("PATCH", "/me", people.carbon_first_party("c1"), {"display_name": name})
+    status, body = run.accounts_me("PATCH", "/v1/me", people.carbon_first_party("c1"), {"display_name": name})
     run.check("the Carbon changes its display name at Silicon Accounts", status == 200, (status, code(body)))
 
     def renamed():
@@ -929,7 +929,7 @@ def stk_rotation(run, people, state):
     """membership.signed_out for any reason but app_revoked ends every sign-in: the custodian rotates the STK."""
     s1, home = people.silicons["s1"], state.get("s1_home")
     token = people.silicon_token("s1", fresh=True)
-    status, rotated = run.accounts_me("POST", f"/me/silicons/{s1['uuid']}/stk", people.carbon_first_party("c1"), {})
+    status, rotated = run.accounts_me("POST", f"/v1/me/silicons/{s1['uuid']}/stk", people.carbon_first_party("c1"), {})
     run.check("the custodian rotates the Silicon's STK (it is signed out everywhere)",
               status == 200 and (rotated or {}).get("stk"), (status, code(rotated)))
     if status != 200:
@@ -963,7 +963,7 @@ def account_deletion(run, people):
         return
     status, body = readable(run, people.bearer("c1"), reminder["id"])
     run.check("its custodian reads the reminder", status == 200, (status, body))
-    status, body = run.call("DELETE", f"{run.cfg.accounts_api_url}/me/silicons/{s4['uuid']}",
+    status, body = run.call("DELETE", f"{run.cfg.accounts_api_url}/v1/me/silicons/{s4['uuid']}",
                             f"Bearer {people.carbon_first_party('c1')}", {"confirm": s4["id"]})
     run.check(f"the custodian deletes {s4['id']} at Silicon Accounts", status == 204, (status, body))
 
@@ -1056,7 +1056,7 @@ def suspension_check(run, people, state):
 
 
 def issue_proof(run, issuer, subject_token, receiving_app="remind", scopes=("remind.schedules.read",)):
-    status, proof = run.accounts_app("POST", "/proofs/user-verification",
+    status, proof = run.accounts_app("POST", "/v1/proofs/user-verification",
                                      {"subject_token": subject_token, "receiving_app": receiving_app,
                                       "scopes": list(scopes), "access_ttl_seconds": 600}, app=issuer)
     return status, proof
@@ -1109,11 +1109,11 @@ def scenario_6(run, people, state):
                   status == 401 and code(body) == "proof_invalid", (status, body))
     status, unused = issue_proof(run, "interface", at_interface)
     if status == 201:
-        st, _ = run.accounts_app("POST", "/proofs/revoke", {"proof_id": unused["proof_id"]}, app="interface")
+        st, _ = run.accounts_app("POST", "/v1/proofs/revoke", {"proof_id": unused["proof_id"]}, app="interface")
         status, body = run.remind_api("GET", "/schedules", "Proof " + unused["proof_token"])
         run.check("a revoked proof is refused (401 proof_invalid)",
                   st == 204 and status == 401 and code(body) == "proof_invalid", (st, status, body))
-    st, _ = run.accounts_app("POST", "/proofs/revoke", {"proof_id": proof["proof_id"]}, app="interface")
+    st, _ = run.accounts_app("POST", "/v1/proofs/revoke", {"proof_id": proof["proof_id"]}, app="interface")
     revoked_at = time.time()
 
     def refused():

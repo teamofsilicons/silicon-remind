@@ -125,7 +125,7 @@ function url(name: string, raw: string, kind: "origin" | "base", production: boo
  */
 const RENAMED: Record<string, string> = {
   PUBLIC_URL: "SILICON_REMIND_URL",
-  APP_API_URL: "SILICON_REMIND_BACKEND_URL (without /api)",
+  APP_API_URL: "SILICON_REMIND_BACKEND_URL (without /api/v2)",
   ACCOUNTS_URL: "SILICON_ACCOUNTS_URL",
   ACCOUNTS_API_URL: "SILICON_ACCOUNTS_BACKEND_URL",
 };

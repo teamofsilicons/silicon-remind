@@ -72,12 +72,12 @@ pub async fn select(State(state): State<ApiState>, mut request: Request, next: N
     };
     let path = request.uri().path();
     // Managing environments is a production action, never a sandbox's.
-    if !(path.starts_with("/api/") || path == "/api/versions")
-        || path.starts_with("/api/test-environments")
+    if !(path.starts_with("/api/v2/") || path == "/api/v2/versions")
+        || path.starts_with("/api/v2/test-environments")
     {
         return AppError::forbidden(
             "test_key_not_allowed_here",
-            "X-Remind-Test-Key selects a test environment for /api data routes; manage environments without it.",
+            "X-Remind-Test-Key selects a test environment for /api/v2 data routes; manage environments without it.",
         )
         .into_response();
     }
@@ -86,8 +86,8 @@ pub async fn select(State(state): State<ApiState>, mut request: Request, next: N
         Err(error) => return error.into_response(),
     };
     let cleaning =
-        path == "/api/testing-environment/cleanings" && request.method() == http::Method::POST;
-    let current = path == "/api/testing-environment" && request.method() == http::Method::GET;
+        path == "/api/v2/testing-environment/cleanings" && request.method() == http::Method::POST;
+    let current = path == "/api/v2/testing-environment" && request.method() == http::Method::GET;
     if !cleaning && !current {
         // An unknown key is refused here already; it is checked again when it admits.
         if let Err(error) = tests.recognize(&key).await {
@@ -123,7 +123,7 @@ pub async fn test_only() -> Response {
     (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error":{"code":"test_environment_required","message":"This action is only possible for a test environment. Use remind --test <test_id> <command>.","request_id":crate::request_context::current_request_id()}}))).into_response()
 }
 
-/// `POST /api/test-environments`: creates an empty environment owned by the caller.
+/// `POST /api/v2/test-environments`: creates an empty environment owned by the caller.
 ///
 /// # Errors
 ///
@@ -156,7 +156,7 @@ pub struct ListQuery {
     limit: Option<i64>,
 }
 
-/// `GET /api/test-environments`: environments of the caller's circle.
+/// `GET /api/v2/test-environments`: environments of the caller's circle.
 ///
 /// # Errors
 ///
@@ -184,7 +184,7 @@ pub async fn list(
     ))
 }
 
-/// `GET /api/test-environments/{id}`: one environment, including recoverable ones.
+/// `GET /api/v2/test-environments/{id}`: one environment, including recoverable ones.
 ///
 /// # Errors
 ///
@@ -200,7 +200,7 @@ pub async fn get(
     Ok(Json(environment))
 }
 
-/// `GET /api/test-environments/{id}/key`: the active key (the owner's circle).
+/// `GET /api/v2/test-environments/{id}/key`: the active key (the owner's circle).
 ///
 /// # Errors
 ///
@@ -216,7 +216,7 @@ pub async fn key(
     Ok(key_response(id, &key))
 }
 
-/// `POST /api/test-environments/{id}/key-rotations`: replaces the key.
+/// `POST /api/v2/test-environments/{id}/key-rotations`: replaces the key.
 ///
 /// # Errors
 ///
@@ -232,7 +232,7 @@ pub async fn rotate(
     Ok(key_response(id, &key))
 }
 
-/// `POST /api/test-environments/{id}/restorations`: restores a retired
+/// `POST /api/v2/test-environments/{id}/restorations`: restores a retired
 /// environment within 30 days, with a new key.
 ///
 /// # Errors
@@ -249,7 +249,7 @@ pub async fn restore(
     Ok(key_response(id, &key))
 }
 
-/// `DELETE /api/test-environments/{id}`: retires the environment now and
+/// `DELETE /api/v2/test-environments/{id}`: retires the environment now and
 /// starts its 30-day recovery window.
 ///
 /// # Errors
