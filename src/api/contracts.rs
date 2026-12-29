@@ -44,7 +44,7 @@ pub async fn sweep(pool: &sqlx::PgPool) -> Result<(), AppError> {
 /// Rejects incompatible version selections before a handler can mutate data.
 pub async fn negotiate(State(state): State<ApiState>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    if path == "/api/versions" || !path.starts_with("/api/") {
+    if !path.starts_with("/api/v") || path == "/api/versions" {
         return next.run(request).await;
     }
     let path_version = path
@@ -57,19 +57,15 @@ pub async fn negotiate(State(state): State<ApiState>, request: Request, next: Ne
         .iter()
         .collect();
     if path_version == Some(RETIRED) {
-        return (StatusCode::GONE,Json(serde_json::json!({"error":{"code":"api_version_retired","message":format!("Remind API v1 was retired when Remind moved to Silicon Accounts sign-in. Use /api with X-Remind-API-Version: 2 and a Silicon Accounts access token; see {}", state.version_policy),"request_id":crate::request_context::current_request_id()}}))).into_response();
+        return (StatusCode::GONE,Json(serde_json::json!({"error":{"code":"api_version_retired","message":format!("Remind API v1 was retired when Remind moved to Silicon Accounts sign-in. Use /api/v2 with X-Remind-API-Version: 2 and a Silicon Accounts access token; see {}", state.version_policy),"request_id":crate::request_context::current_request_id()}}))).into_response();
     }
-    // Version segments are no longer part of the URL. Keep an explicit response for callers
-    // that have not migrated yet, while current callers use `/api/*` plus the wire header.
-    if path_version.is_some() {
-        return (StatusCode::NOT_ACCEPTABLE,Json(serde_json::json!({"error":{"code":"unsupported_api_version","message":"Use /api and X-Remind-API-Version: 2; discover supported protocols at /api/versions","request_id":crate::request_context::current_request_id()}}))).into_response();
-    }
-    if headers.len() != 1
+    if path_version != Some(CURRENT)
+        || headers.len() > 1
         || headers
             .first()
             .is_some_and(|h| h.to_str().ok() != Some(CURRENT_HEADER))
     {
-        return (StatusCode::NOT_ACCEPTABLE,Json(serde_json::json!({"error":{"code":"unsupported_api_version","message":"Use /api and X-Remind-API-Version: 2; discover supported protocols at /api/versions","request_id":crate::request_context::current_request_id()}}))).into_response();
+        return (StatusCode::NOT_ACCEPTABLE,Json(serde_json::json!({"error":{"code":"unsupported_api_version","message":"Use /api/v2 and X-Remind-API-Version: 2; discover supported protocols at /api/versions","request_id":crate::request_context::current_request_id()}}))).into_response();
     }
     let state = state.scoped(request.extensions());
     // A single atomic write serializes usage with deprecation/sunset decisions.

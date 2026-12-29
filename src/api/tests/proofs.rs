@@ -26,7 +26,7 @@ fn verification(issuer: &str, scopes: &[&str], receiving: &str) -> Value {
 
 async fn proof(harness: &Harness, token: &str, answer: Value) {
     Mock::given(method("POST"))
-        .and(path("/proofs/verify"))
+        .and(path("/v1/proofs/verify"))
         .and(body_partial_json(json!({"proof_token": token})))
         .respond_with(ResponseTemplate::new(200).set_body_json(answer))
         .mount(&harness.accounts)
@@ -48,7 +48,7 @@ async fn proofs_read_for_allowed_issuers_and_never_write() -> anyhow::Result<()>
         .await?;
     let one = harness.bearer("One", ActorKind::Silicon, "si:one")?;
     let (status, _) = harness
-        .send("POST", "/api/schedules", Some(&one), Some(json!({"text": "Stand up", "kind": "recurring", "cron": "0 9 * * *", "timezone": "UTC"})), &[("idempotency-key", "proof-reminder-1")])
+        .send("POST", "/api/v2/schedules", Some(&one), Some(json!({"text": "Stand up", "kind": "recurring", "cron": "0 9 * * *", "timezone": "UTC"})), &[("idempotency-key", "proof-reminder-1")])
         .await?;
     assert_eq!(status, StatusCode::CREATED);
 
@@ -87,7 +87,7 @@ async fn proofs_read_for_allowed_issuers_and_never_write() -> anyhow::Result<()>
     let (status, body) = harness
         .send(
             "GET",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some("Proof sap_valid"),
             None,
             &[],
@@ -97,7 +97,7 @@ async fn proofs_read_for_allowed_issuers_and_never_write() -> anyhow::Result<()>
     assert_eq!(body["items"].as_array().map(Vec::len), Some(1));
     assert_eq!(body["items"][0]["silicon_id"], "si:one");
     let (status, me) = harness
-        .send("GET", "/api/auth/me", Some("Proof sap_valid"), None, &[])
+        .send("GET", "/api/v2/auth/me", Some("Proof sap_valid"), None, &[])
         .await?;
     assert_eq!(
         (
@@ -112,49 +112,49 @@ async fn proofs_read_for_allowed_issuers_and_never_write() -> anyhow::Result<()>
         (
             "Proof sap_valid",
             "POST",
-            "/api/schedules",
+            "/api/v2/schedules",
             StatusCode::UNAUTHORIZED,
             "proof_not_accepted",
         ),
         (
             "Proof sap_valid",
             "GET",
-            "/api/webhooks",
+            "/api/v2/webhooks",
             StatusCode::UNAUTHORIZED,
             "proof_not_accepted",
         ),
         (
             "Proof sap_no_scope",
             "GET",
-            "/api/schedules",
+            "/api/v2/schedules",
             StatusCode::FORBIDDEN,
             "proof_scope_missing",
         ),
         (
             "Proof sap_glass",
             "GET",
-            "/api/schedules",
+            "/api/v2/schedules",
             StatusCode::FORBIDDEN,
             "proof_issuer_not_allowed",
         ),
         (
             "Proof sap_elsewhere",
             "GET",
-            "/api/schedules",
+            "/api/v2/schedules",
             StatusCode::UNAUTHORIZED,
             "proof_invalid",
         ),
         (
             "Proof sap_invalid",
             "GET",
-            "/api/schedules",
+            "/api/v2/schedules",
             StatusCode::UNAUTHORIZED,
             "proof_invalid",
         ),
         (
             "Bearer sap_valid",
             "GET",
-            "/api/schedules",
+            "/api/v2/schedules",
             StatusCode::UNAUTHORIZED,
             "proof_as_bearer",
         ),
@@ -196,7 +196,7 @@ async fn removed_access_and_malformed_proofs_are_refused() -> anyhow::Result<()>
     let (status, response) = h
         .send(
             "GET",
-            "/api/schedules",
+            "/api/v2/schedules",
             Some("Proof sap_suspended"),
             None,
             &[],
@@ -217,7 +217,7 @@ async fn removed_access_and_malformed_proofs_are_refused() -> anyhow::Result<()>
         format!("Proof sap_{}", "x".repeat(4096)),
     ] {
         let (status, response) = h
-            .send("GET", "/api/schedules", Some(&token), None, &[])
+            .send("GET", "/api/v2/schedules", Some(&token), None, &[])
             .await?;
         assert_eq!(
             (status, code(&response)),

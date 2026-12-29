@@ -10,8 +10,8 @@ address settings of that time, which Remind no longer reads: [.env.example](../.
 
 The Accounts API and worker use the database `silicon_remind_accounts` and the
 runtime secret `ACCOUNTS_SECRET_NAME`. The website connects to
-`http://remind-accounts-api:8080/api`. Interfaces connect to
-`https://api.remind.teamofsilicons.com/api`. The hosted testing database was
+`http://remind-accounts-api:8080/api/v2`. Interfaces connect to
+`https://api.remind.teamofsilicons.com/api/v2`. The hosted testing database was
 retired in October 2026. The Accounts installer omits its old connection string
 when preparing `/etc/remind/accounts/runtime.env`.
 
@@ -114,7 +114,7 @@ show the exact steps).
 
 The web is a Next.js server built from `frontend/` (a standalone build: `WORKDIR /app`, listening on `$PORT`, non-root).
 It signs Carbons in on the Silicon Accounts pages, keeps each session in a sealed httpOnly cookie, and calls the API
-over the private `remind` Docker network (`APP_API_URL=http://remind-accounts-api:8080/api`). Push its ARM64 image to
+over the private `remind` Docker network (`APP_API_URL=http://remind-accounts-api:8080/api/v2`). Push its ARM64 image to
 `silicon-remind-production`, then install it by digest:
 
 ```bash

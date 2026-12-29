@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::{Harness, code};
 
-const API_PREFIX: &str = "/api";
+const API_PREFIX: &str = "/api/v2";
 const METHODS: [&str; 5] = ["get", "put", "post", "patch", "delete"];
 
 struct Documented {
@@ -23,7 +23,7 @@ fn documented() -> anyhow::Result<Vec<Documented>> {
         .ok_or_else(|| anyhow::anyhow!("openapi.yaml has no paths"))?;
     let mut operations = Vec::new();
     for (path, item) in paths {
-        // Path-level servers move an operation off /api to the service root.
+        // Path-level servers move an operation off /api/v2 to the service root.
         let at_root = item["servers"].as_array().is_some_and(|servers| {
             servers.iter().any(|server| {
                 server["url"]

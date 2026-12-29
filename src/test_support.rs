@@ -131,7 +131,7 @@ pub(crate) fn discovery(backend: &str, issuer: &str) -> serde_json::Value {
     serde_json::json!({
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/authorize"),
-        "token_endpoint": format!("{backend}/oauth/token"),
+        "token_endpoint": format!("{backend}/v1/oauth/token"),
         "jwks_uri": format!("{backend}/.well-known/jwks.json"),
     })
 }

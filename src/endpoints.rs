@@ -22,7 +22,7 @@ pub const TING_BACKEND: &str = "https://backend.ting.teamofsilicons.com";
 pub fn photo(saved: &str) -> String {
     saved.strip_prefix(OLD_PHOTOS).map_or_else(
         || saved.to_owned(),
-        |photo| format!("{ACCOUNTS_BACKEND}/photos/{photo}"),
+        |photo| format!("{ACCOUNTS_BACKEND}/v1/photos/{photo}"),
     )
 }
 
@@ -34,7 +34,7 @@ mod tests {
     fn only_old_links_to_uploaded_photos_are_translated() {
         assert_eq!(
             photo("https://accounts.teamofsilicons.com/v1/photos/a/b.webp?v=2"),
-            "https://backend.accounts.teamofsilicons.com/photos/a/b.webp?v=2"
+            "https://backend.accounts.teamofsilicons.com/v1/photos/a/b.webp?v=2"
         );
         for other in [
             "",

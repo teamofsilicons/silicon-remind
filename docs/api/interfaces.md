@@ -4,7 +4,7 @@ Add `remind` to the interface’s app IDs in Silicon Accounts. After sign-in, ta
 
 | Connection | Value |
 | --- | --- |
-| Production base | `https://backend.remind.teamofsilicons.com/api` |
+| Production base | `https://backend.remind.teamofsilicons.com/api/v2` |
 | Authentication | `Authorization: Bearer <Remind access token>` |
 | Contract | `X-Remind-API-Version: 2`. Discover versions at `GET https://backend.remind.teamofsilicons.com/api/versions`. |
 | JSON and browser access | Set `Content-Type: application/json` when sending JSON. Cross-origin requests support preflight and explicit bearer authentication with `credentials: "omit"`. |
@@ -15,7 +15,7 @@ Add `remind` to the interface’s app IDs in Silicon Accounts. After sign-in, ta
 This browser example uses the sign-in result already held by the interface. Keep tokens out of URLs, logs and storage shared with other origins. The example schedules a single reminder at the next 09:00 in Kolkata. Keep the generated creation key with the submitted form until the outcome is known.
 
 ```js
-const base = 'https://backend.remind.teamofsilicons.com/api';
+const base = 'https://backend.remind.teamofsilicons.com/api/v2';
 const token = signIn.apps.remind.access_token;
 async function remind(path, { method = 'GET', body, key } = {}) {
   const headers = { Authorization: `Bearer ${token}`, 'X-Remind-API-Version': '2' };

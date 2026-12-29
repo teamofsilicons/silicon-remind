@@ -1,4 +1,4 @@
-//! One method per Remind API operation (contract 2). Paths are relative to `/api`.
+//! One method per Remind API operation (contract 2). Paths are relative to `/api/v2`.
 use crate::{Client, Error, Mutation, Result, models};
 use reqwest::Method;
 use uuid::Uuid;

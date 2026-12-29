@@ -241,7 +241,7 @@ async fn online_linking_checks_each_account_with_silicon_accounts() -> anyhow::R
         ("Carb", "carbon", "c:carb"),
     ] {
         Mock::given(method("GET"))
-            .and(path(format!("/accounts/{uuid}")))
+            .and(path(format!("/v1/accounts/{uuid}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "uuid": uuid, "kind": kind, "id": id, "display_name": id, "pfp_url": "", "status": "active",
                 "custodian": if kind == "silicon" { serde_json::json!({"uuid": "Ada", "id": "c:ada"}) } else { serde_json::Value::Null }

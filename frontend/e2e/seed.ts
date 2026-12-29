@@ -35,21 +35,21 @@ export async function seedSilicon(email: string) {
       body: JSON.stringify(data),
     });
     expect(response.status, path).toBe(
-      path === "/me/short-lived-tokens" ? 201 : 200,
+      path === "/v1/me/short-lived-tokens" ? 201 : 200,
     );
     return response.json();
   }
-  const firstParty = await post("/silicons/login", {
+  const firstParty = await post("/v1/silicons/login", {
     id: silicon.id,
     stk: silicon.stk,
     client_label: "Remind browser test",
   });
   const slt = await post(
-    "/me/short-lived-tokens",
+    "/v1/me/short-lived-tokens",
     { app_id: "remind" },
     { Authorization: `Bearer ${firstParty.access_token}` },
   );
-  const token = await fetch(`${stack.accounts_api_url}/oauth/token`, {
+  const token = await fetch(`${stack.accounts_api_url}/v1/oauth/token`, {
     method: "POST",
     headers: {
       Authorization: `Basic ${Buffer.from(`remind:${stack.apps.remind.app_secret}`).toString("base64")}`,
@@ -63,7 +63,7 @@ export async function seedSilicon(email: string) {
   expect(token.status).toBe(200);
   const tokens = await token.json();
   const status = await fetch(
-    new URL("/api/auth/me", process.env.SILICON_REMIND_BACKEND_URL || "http://127.0.0.1:4181"),
+    new URL("/api/v2/auth/me", process.env.SILICON_REMIND_BACKEND_URL || "http://127.0.0.1:4181"),
     {
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,

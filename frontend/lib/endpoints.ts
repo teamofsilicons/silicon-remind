@@ -21,4 +21,4 @@ export const TING = "https://ting.teamofsilicons.com";
 export const IRIS = "https://iris.teamofsilicons.com";
 
 /** Where Remind's API lives under its backend. */
-export const REMIND_API_BASE = "/api";
+export const REMIND_API_BASE = "/api/v2";

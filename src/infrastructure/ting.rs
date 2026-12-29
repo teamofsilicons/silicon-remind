@@ -90,7 +90,7 @@ impl Ting {
         let proof = self.proof("types.manage").await?;
         let response = self
             .http
-            .post(self.endpoint(&format!("/apps/{}/types", self.accounts.app_id())))
+            .post(self.endpoint(&format!("/v1/apps/{}/types", self.accounts.app_id())))
             .bearer_auth(proof.expose_secret())
             .json(&body)
             .send()
@@ -129,7 +129,7 @@ impl Ting {
             .map_err(|_| unavailable())?;
         let response = self
             .http
-            .post(self.endpoint("/subscriptions"))
+            .post(self.endpoint("/v1/subscriptions"))
             .bearer_auth(issued.proof_token.expose())
             .json(&json!({"app_id":self.accounts.app_id(),"for":recipient}))
             .send()
@@ -169,7 +169,7 @@ impl Ting {
         event: &ReminderEvent,
     ) -> Result<&'static str, WebhookDeliveryError> {
         let proof = self.sender().await?;
-        let response = self.http.post(self.endpoint("/tings")).bearer_auth(proof.expose_secret())
+        let response = self.http.post(self.endpoint("/v1/tings")).bearer_auth(proof.expose_secret())
             .json(&json!({"type":self.kind(), "for":recipient, "key":event.execution_id, "metadata":{},
                 "data":{"execution_id":event.execution_id,"schedule_id":event.schedule_id,"text":text(event),
                         "scheduled_for":event.scheduled_for,"timezone":event.timezone}}))
