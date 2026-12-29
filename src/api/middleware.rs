@@ -50,6 +50,83 @@ pub async fn enforce_timeout(
     }
 }
 
+/// Rejects retired `/api/v1` and conflicting `X-Remind-API-Version` headers without touching the
+/// database.
+pub async fn check_api_version(
+    State(state): State<ApiState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    if !path.starts_with("/api/v") || path == "/api/versions" {
+        return next.run(request).await;
+    }
+    let path_version = path
+        .strip_prefix("/api/v")
+        .and_then(|s| s.split('/').next())
+        .and_then(|s| s.parse::<i32>().ok());
+    let headers: Vec<_> = request
+        .headers()
+        .get_all("x-remind-api-version")
+        .iter()
+        .collect();
+    if path_version == Some(1) {
+        return (
+            http::StatusCode::GONE,
+            axum::Json(serde_json::json!({
+                "error": {
+                    "code": "api_version_retired",
+                    "message": format!(
+                        "Remind API v1 was retired when Remind moved to Silicon Accounts sign-in. Use /api/v2 with X-Remind-API-Version: 2 and a Silicon Accounts access token; see {}",
+                        state.version_policy
+                    ),
+                    "request_id": crate::request_context::current_request_id()
+                }
+            })),
+        )
+            .into_response();
+    }
+    if path_version != Some(2)
+        || headers.len() > 1
+        || headers
+            .first()
+            .is_some_and(|h| h.to_str().ok() != Some("2"))
+    {
+        return (
+            http::StatusCode::NOT_ACCEPTABLE,
+            axum::Json(serde_json::json!({
+                "error": {
+                    "code": "unsupported_api_version",
+                    "message": "Use /api/v2 and X-Remind-API-Version: 2; discover supported protocols at /api/versions",
+                    "request_id": crate::request_context::current_request_id()
+                }
+            })),
+        )
+            .into_response();
+    }
+    let policy = HeaderValue::from_str(&format!("<{}>; rel=\"deprecation\"", state.version_policy));
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert("x-remind-api-version", HeaderValue::from_static("2"));
+    if let Ok(policy) = policy {
+        response.headers_mut().insert("link", policy);
+    }
+    response
+}
+
+/// Deletions and access changes always check the token live against Silicon Accounts instead of
+/// trusting a cached introspection answer.
+fn requires_live_token_check(method: &http::Method, route: &str) -> bool {
+    *method == http::Method::DELETE
+        || (*method == http::Method::PUT && route.ends_with("/webhook"))
+        || (*method == http::Method::POST
+            && (route.ends_with("/webhooks")
+                || route.ends_with("/viewers")
+                || route.ends_with("/allowed-accounts")
+                || route.ends_with("/key-rotations")))
+}
+
 /// Routes that accept `Authorization: Proof sap_…` (GET only, scope
 /// `remind.schedules.read`). Everything else needs an access token.
 pub const PROOF_READ_ROUTES: &[&str] = &[
@@ -93,8 +170,9 @@ pub async fn authenticate(
                     .await
                     .map_err(map_accounts_error)?;
                 state.request_budget.admit(&claims.sub).await?;
+                let live = requires_live_token_check(&method, &route);
                 if !gateway
-                        .token_is_active(token.expose_secret())
+                        .token_is_active(token.expose_secret(), live)
                         .await
                         .map_err(map_accounts_error)?
                 {

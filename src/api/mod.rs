@@ -31,7 +31,6 @@ use crate::{
 };
 
 mod budget;
-pub mod contracts;
 pub mod handlers;
 pub mod middleware;
 pub mod models;
@@ -179,7 +178,7 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         ));
 
     Router::new()
-        .route("/api/versions", get(contracts::versions))
+        .route("/api/versions", get(handlers::versions))
         .route("/health/live", get(handlers::health::live))
         .route("/health/ready", get(handlers::health::ready))
         .route("/webhook", post(handlers::accounts_webhook::receive))
@@ -197,7 +196,7 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         .method_not_allowed_fallback(handlers::method_not_allowed)
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),
-            contracts::negotiate,
+            middleware::check_api_version,
         ))
         .layer(axum_middleware::from_fn_with_state(
             state.clone(),

@@ -14,6 +14,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use silicon_accounts_client::{EventFeed, Received};
 use sqlx::postgres::PgListener;
 use tokio::{
     sync::Notify,
@@ -39,6 +40,8 @@ use crate::{
 const WAKE_CHANNEL: &str = "remind_due";
 const SAFETY_SLEEP: Duration = Duration::from_secs(60);
 const ERROR_WAIT: Duration = Duration::from_secs(1);
+const EVENT_RECEIVER_NAME: &str = "remind-worker";
+const EVENT_STREAM_RETRY_WAIT: Duration = Duration::from_secs(30);
 
 pub mod delivery;
 mod health;
@@ -58,6 +61,7 @@ struct WorkerRuntime {
     retention_interval: Duration,
     metrics: Metrics,
     left_out: scheduler::LeftOut,
+    stream_connected: Arc<AtomicBool>,
     stopping: Stopping,
 }
 
@@ -151,6 +155,7 @@ pub async fn run(settings: Settings) -> anyhow::Result<()> {
         retention_interval: settings.retention.sweep_interval,
         metrics,
         left_out: scheduler::LeftOut::default(),
+        stream_connected: Arc::new(AtomicBool::new(false)),
         stopping,
     };
     Box::pin(serve_worker(
@@ -210,9 +215,10 @@ async fn serve_worker(
         }
     };
     let work = async {
-        let ((), (), (), (), reported) = tokio::join!(
+        let ((), (), (), (), (), reported) = tokio::join!(
             deliver_reminders(runtime),
             deliver_test_reminders(runtime),
+            receive_account_events(runtime),
             refresh_accounts(runtime),
             sweep_expired(runtime),
             reports,
@@ -753,8 +759,81 @@ async fn deliver_test_reminders(runtime: &WorkerRuntime) {
     }
 }
 
-/// Asks Silicon Accounts again about accounts nobody asked about for a while. Stopping may cut
-/// this off: what was not refreshed is found again.
+/// Receives Silicon Accounts account-lifecycle events over the durable SSE stream.
+///
+/// Copies that share the same database share one receiver name (`remind-worker`) so events that
+/// occurred while no worker was connected are replayed on reconnect. On `Reset`, every non-deleted
+/// account is marked stale and re-read from Silicon Accounts.
+async fn receive_account_events(runtime: &WorkerRuntime) {
+    while !runtime.stopping.is_stopping() {
+        if let Err(error) = crate::infrastructure::account_events::ensure_stream_subscription(
+            runtime.identity.gateway(),
+        )
+        .await
+        {
+            runtime.stream_connected.store(false, Ordering::Relaxed);
+            tracing::warn!(%error, "account event stream subscription not ready; retrying");
+            sleep_or_stop(EVENT_STREAM_RETRY_WAIT, &runtime.stopping).await;
+            continue;
+        }
+        let receiver = runtime
+            .identity
+            .gateway()
+            .event_receiver(EventFeed::AccountEvents, EVENT_RECEIVER_NAME);
+        runtime.stream_connected.store(true, Ordering::Relaxed);
+        let refused = tokio::select! {
+            biased;
+            () = runtime.stopping.wait() => {
+                runtime.stream_connected.store(false, Ordering::Relaxed);
+                return;
+            }
+            refused = receiver.run(|received| handle_account_event(runtime, received)) => refused,
+        };
+        runtime.stream_connected.store(false, Ordering::Relaxed);
+        tracing::warn!(
+            code = %refused.code(),
+            error = %refused,
+            "Silicon Accounts refused the account event stream; retrying"
+        );
+        sleep_or_stop(EVENT_STREAM_RETRY_WAIT, &runtime.stopping).await;
+    }
+}
+
+async fn handle_account_event(
+    runtime: &WorkerRuntime,
+    received: Received,
+) -> Result<(), crate::error::AppError> {
+    match received {
+        Received::Event(event) => {
+            crate::infrastructure::account_events::apply_stream_event(
+                &runtime.identity,
+                runtime.tests.as_ref(),
+                &event,
+            )
+            .await?;
+            Ok(())
+        }
+        Received::Reset => {
+            tracing::info!("Silicon Accounts event stream reset; refreshing cached accounts");
+            runtime.identity.mark_all_stale().await?;
+            while !runtime.stopping.is_stopping() {
+                let count = runtime
+                    .identity
+                    .refresh_due_accounts_filtered(100, false)
+                    .await?;
+                if count == 0 {
+                    break;
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Asks Silicon Accounts again about accounts that do not receive membership events (or all
+/// accounts while the event stream is disconnected). Stopping may cut this off: what was not
+/// refreshed is found again.
 async fn refresh_accounts(runtime: &WorkerRuntime) {
     let mut interval = every(Duration::from_secs(60), Instant::now());
     while next_round(&mut interval, &runtime.stopping).await {
@@ -766,7 +845,12 @@ async fn refresh_accounts(runtime: &WorkerRuntime) {
 }
 
 async fn refresh_accounts_once(runtime: &WorkerRuntime) {
-    if let Err(error) = runtime.identity.refresh_due_accounts(100).await {
+    let only_non_members = runtime.stream_connected.load(Ordering::Relaxed);
+    if let Err(error) = runtime
+        .identity
+        .refresh_due_accounts_filtered(100, only_non_members)
+        .await
+    {
         tracing::warn!(%error, "account refresh sweep failed");
     }
     let Some(tests) = &runtime.tests else { return };
@@ -821,9 +905,6 @@ async fn sweep_expired_once(runtime: &WorkerRuntime) {
                 tracing::error!(error = %error, "revoked-resource cleanup failed");
             }
         }
-    }
-    if let Err(error) = crate::api::contracts::sweep(runtime.repository.pool()).await {
-        tracing::error!(error = %error, "contract lifecycle sweep failed");
     }
     if let Err(error) = crate::infrastructure::limits::sweep(runtime.repository.pool()).await {
         tracing::error!(error = %error, "request count sweep failed");

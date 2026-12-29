@@ -108,9 +108,28 @@ impl Harness {
             .await;
         Mock::given(method("POST"))
             .and(path("/v1/oauth/introspect"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"active": true, "client_id": "remind", "token_type": "access_token"}),
-            ))
+            .respond_with(|request: &wiremock::Request| {
+                let raw = url::form_urlencoded::parse(&request.body)
+                    .find_map(|(k, v)| (k == "token").then(|| v.into_owned()))
+                    .unwrap_or_default();
+                let claims: serde_json::Value = raw
+                    .split('.')
+                    .nth(1)
+                    .and_then(|part| URL_SAFE_NO_PAD.decode(part).ok())
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                    .unwrap_or_default();
+                let mut reply = serde_json::Map::from_iter([
+                    ("active".to_owned(), json!(true)),
+                    ("client_id".to_owned(), json!("remind")),
+                    ("token_type".to_owned(), json!("access_token")),
+                ]);
+                for field in ["sub", "exp", "iat", "fid"] {
+                    if let Some(value) = claims.get(field) {
+                        reply.insert(field.to_owned(), value.clone());
+                    }
+                }
+                ResponseTemplate::new(200).set_body_json(serde_json::Value::Object(reply))
+            })
             .with_priority(10)
             .mount(&accounts)
             .await;

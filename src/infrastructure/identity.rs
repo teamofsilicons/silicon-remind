@@ -108,6 +108,15 @@ const ACCOUNT_COLUMNS: &str = "uuid, kind, public_id, display_name, pfp_url, cus
      custodian_id, status, revoked_before, last_token_iat, looked_up_at";
 
 #[derive(FromRow)]
+struct ObservedAccount {
+    #[sqlx(flatten)]
+    row: AccountRow,
+    primary_key: Option<Uuid>,
+    retired: bool,
+    has_stale_related: bool,
+}
+
+#[derive(FromRow)]
 struct VisibleRow {
     uuid: String,
     kind: String,
@@ -175,7 +184,6 @@ impl IdentityStore {
     /// Refuses tokens issued before the account's sign-in at Remind ended, and
     /// tokens of deleted accounts; returns database errors.
     pub async fn resolve_bearer(&self, claims: &Claims) -> Result<Actor, AppError> {
-        self.require_current_uuid(&claims.sub).await?;
         let kind = claims
             .kind
             .map(|kind| match kind {
@@ -199,7 +207,7 @@ impl IdentityStore {
             .and_then(|iat| Utc.timestamp_opt(iat, 0).single())
             .unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
         let token_id = claims.id.clone().unwrap_or_default();
-        let (row, first_sign_in) = self
+        let (row, first_sign_in, primary_key, has_stale_related) = self
             .observe_token(&claims.sub, kind, &token_id, issued_at)
             .await?;
         // An account Remind so far knew only from a lookup (shared with by id,
@@ -210,6 +218,8 @@ impl IdentityStore {
         let row = self.refresh_if_stale(row, first_sign_in).await?;
         self.actor_for(
             &row,
+            primary_key,
+            has_stale_related,
             Credential::AccessToken {
                 scopes: claims.scopes().into_iter().map(str::to_owned).collect(),
                 family: claims.fid.clone(),
@@ -268,6 +278,8 @@ impl IdentityStore {
         }
         self.actor_for(
             &row,
+            None,
+            None,
             Credential::Proof {
                 issuing_app: proof.issuing_app.app_id.clone(),
                 scopes,
@@ -285,15 +297,52 @@ impl IdentityStore {
         kind: ActorKind,
         token_id: &str,
         issued_at: DateTime<Utc>,
-    ) -> Result<(AccountRow, bool), AppError> {
-        if let Some(row) = self.find(uuid).await?
-            && token_is_current(&row, issued_at)?
-            && row.kind() == Some(kind)
-            && row.status == "active"
-            && row.last_token_iat.is_some_and(|seen| seen >= issued_at)
-            && self.primary_key(uuid).await?.is_some()
-        {
-            return Ok((row, false));
+    ) -> Result<(AccountRow, bool, Option<Uuid>, Option<bool>), AppError> {
+        let cutoff = Utc::now()
+            - chrono::Duration::from_std(self.lookup_ttl)
+                .map_err(|error| AppError::internal("lookup_ttl", error))?;
+        let observed = sqlx::query_as::<_, ObservedAccount>(sqlx::AssertSqlSafe(format!(
+            "SELECT {ACCOUNT_COLUMNS}, \
+                 (SELECT k.storage_id FROM account_keys k \
+                  WHERE k.account_uuid = accounts.uuid AND k.origin = 'accounts' LIMIT 1) AS primary_key, \
+                 EXISTS(SELECT 1 FROM accounts_uuid128_map WHERE old_uuid = $1) AS retired, \
+                 EXISTS(SELECT 1 FROM accounts rel \
+                        WHERE rel.kind = 'silicon' AND rel.status <> 'deleted' \
+                          AND (rel.custodian_uuid = accounts.uuid \
+                               OR (accounts.kind = 'silicon' AND accounts.custodian_uuid IS NOT NULL \
+                                   AND (rel.uuid = accounts.uuid OR rel.custodian_uuid = accounts.custodian_uuid))) \
+                          AND (rel.looked_up_at IS NULL OR rel.looked_up_at <= $2)) AS has_stale_related \
+             FROM accounts WHERE uuid = $1"
+        )))
+        .bind(uuid)
+        .bind(cutoff)
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(observed) = observed {
+            if observed.retired {
+                return Err(AppError::unauthenticated(
+                    "account_uuid_migrated",
+                    "This account ID was migrated. Sign in again to use its current UUID.",
+                ));
+            }
+            if token_is_current(&observed.row, issued_at)?
+                && observed.row.kind() == Some(kind)
+                && observed.row.status == "active"
+                && observed
+                    .row
+                    .last_token_iat
+                    .is_some_and(|seen| seen >= issued_at)
+                && observed.primary_key.is_some()
+            {
+                return Ok((
+                    observed.row,
+                    false,
+                    observed.primary_key,
+                    Some(observed.has_stale_related),
+                ));
+            }
+        } else {
+            self.require_current_uuid(uuid).await?;
         }
         let mut transaction = self.pool.begin().await?;
         sqlx::query(
@@ -338,7 +387,7 @@ impl IdentityStore {
         .await?;
         insert_primary_key(&mut transaction, uuid).await?;
         transaction.commit().await?;
-        Ok((self.require_row(uuid).await?, first_sign_in))
+        Ok((self.require_row(uuid).await?, first_sign_in, None, None))
     }
 
     /// Refreshes the cached account when it was never read, is older than the
@@ -466,37 +515,78 @@ impl IdentityStore {
         Ok(())
     }
 
+    /// Marks every non-deleted account stale so the next refresh re-reads all of them
+    /// (used after `Received::Reset` on the Accounts event stream).
+    ///
+    /// # Errors
+    /// Returns database errors.
+    pub async fn mark_all_stale(&self) -> Result<(), AppError> {
+        sqlx::query(
+            "UPDATE accounts SET looked_up_at = NULL, refresh_claimed_until = NULL \
+             WHERE status <> 'deleted'",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Refreshes a bounded batch of stale identities, including accounts that
     /// have only been linked or used through proofs and receive no app webhook.
     ///
     /// # Errors
     /// Returns database errors; individual lookup failures are retried later.
     pub async fn refresh_due_accounts(&self, limit: i64) -> Result<(), AppError> {
+        let _ = self.refresh_due_accounts_filtered(limit, false).await?;
+        Ok(())
+    }
+
+    /// Refreshes up to `limit` stale accounts, returning how many were claimed. When
+    /// `only_non_members` is true (because the `account_events` stream is live), member accounts
+    /// with a populated `looked_up_at` are skipped; accounts without membership (`last_token_iat
+    /// IS NULL`) and accounts explicitly marked stale (`looked_up_at IS NULL`, e.g. after a
+    /// stream reset) are still refreshed.
+    ///
+    /// # Errors
+    /// Returns database errors; individual lookup failures are retried later.
+    pub async fn refresh_due_accounts_filtered(
+        &self,
+        limit: i64,
+        only_non_members: bool,
+    ) -> Result<usize, AppError> {
         let mut left = limit.clamp(1, 100);
+        let mut refreshed = 0;
         while left > 0 {
-            let uuids = self.claim_due_accounts(left.min(REFRESH_BATCH)).await?;
+            let uuids = self
+                .claim_due_accounts(left.min(REFRESH_BATCH), only_non_members)
+                .await?;
             if uuids.is_empty() {
                 break;
             }
             for uuid in uuids {
                 left -= 1;
+                refreshed += 1;
                 if let Err(error) = self.refresh_authoritative(&uuid).await {
                     tracing::warn!(%uuid, %error, "account refresh will be retried");
                 }
             }
         }
-        Ok(())
+        Ok(refreshed)
     }
 
     /// Takes a few stale accounts for this copy alone, for as long as asking about them may
     /// take. Another copy skips them, and finds them again if this one stops in between.
-    async fn claim_due_accounts(&self, limit: i64) -> Result<Vec<String>, AppError> {
+    async fn claim_due_accounts(
+        &self,
+        limit: i64,
+        only_non_members: bool,
+    ) -> Result<Vec<String>, AppError> {
         Ok(sqlx::query_scalar(
             "UPDATE accounts SET refresh_claimed_until = statement_timestamp() + interval '2 minutes' \
              WHERE uuid IN (\
                  SELECT uuid FROM accounts WHERE status <> 'deleted' \
                    AND (looked_up_at IS NULL \
-                        OR looked_up_at <= statement_timestamp() - $1 * interval '1 second') \
+                        OR ((NOT $3 OR last_token_iat IS NULL) \
+                            AND looked_up_at <= statement_timestamp() - $1 * interval '1 second')) \
                    AND (refresh_claimed_until IS NULL \
                         OR refresh_claimed_until <= statement_timestamp()) \
                  ORDER BY looked_up_at NULLS FIRST, uuid LIMIT $2 \
@@ -505,23 +595,17 @@ impl IdentityStore {
         )
         .bind(i64::try_from(self.lookup_ttl.as_secs()).unwrap_or(i64::MAX))
         .bind(limit)
+        .bind(only_non_members)
         .fetch_all(&self.pool)
         .await?)
     }
 
-    async fn actor_for(&self, row: &AccountRow, credential: Credential) -> Result<Actor, AppError> {
-        self.refresh_related_accounts(row).await?;
-        let row = self.require_row(&row.uuid).await?;
-        if row.status == "deleted" {
-            return Err(account_deleted());
-        }
-        let kind = row.kind().ok_or_else(|| {
-            AppError::internal("account_kind", anyhow::anyhow!("account kind is unknown"))
-        })?;
-        let custodian = (kind == ActorKind::Silicon)
-            .then(|| row.custodian_uuid.clone())
-            .flatten();
-        let rows = sqlx::query_as::<_, VisibleRow>(
+    async fn fetch_visible_rows(
+        &self,
+        uuid: &str,
+        custodian: Option<&str>,
+    ) -> Result<Vec<VisibleRow>, AppError> {
+        Ok(sqlx::query_as::<_, VisibleRow>(
             "WITH visible AS (\
                  SELECT a.uuid, a.kind, a.public_id, a.display_name, a.pfp_url, \
                         CASE WHEN a.uuid = $1 THEN 0 \
@@ -542,10 +626,39 @@ impl IdentityStore {
              FROM visible v LEFT JOIN account_keys k ON k.account_uuid = v.uuid \
              ORDER BY v.relation, v.uuid, k.storage_id",
         )
-        .bind(&row.uuid)
-        .bind(custodian.as_deref())
+        .bind(uuid)
+        .bind(custodian)
         .fetch_all(&self.pool)
-        .await?;
+        .await?)
+    }
+
+    async fn actor_for(
+        &self,
+        row: &AccountRow,
+        known_primary: Option<Uuid>,
+        has_stale_related: Option<bool>,
+        credential: Credential,
+    ) -> Result<Actor, AppError> {
+        let refreshed;
+        let row = if has_stale_related == Some(false) {
+            row
+        } else {
+            self.refresh_related_accounts(row).await?;
+            refreshed = self.require_row(&row.uuid).await?;
+            &refreshed
+        };
+        if row.status == "deleted" {
+            return Err(account_deleted());
+        }
+        let kind = row.kind().ok_or_else(|| {
+            AppError::internal("account_kind", anyhow::anyhow!("account kind is unknown"))
+        })?;
+        let custodian = (kind == ActorKind::Silicon)
+            .then(|| row.custodian_uuid.clone())
+            .flatten();
+        let rows = self
+            .fetch_visible_rows(&row.uuid, custodian.as_deref())
+            .await?;
 
         let mut visible: Vec<VisibleOwner> = Vec::new();
         let mut owners = BTreeMap::new();
@@ -572,18 +685,23 @@ impl IdentityStore {
             }
         }
         // The caller's own keys count even while its account is suspended.
-        for key in self.keys_of(&row.uuid).await? {
-            if !own_keys.contains(&key) {
-                own_keys.push(key);
+        if row.status != "active" {
+            for key in self.keys_of(&row.uuid).await? {
+                if !own_keys.contains(&key) {
+                    own_keys.push(key);
+                }
             }
         }
         own_keys.sort_unstable();
-        let storage_key = self.primary_key(&row.uuid).await?.ok_or_else(|| {
-            AppError::internal(
-                "account_key",
-                anyhow::anyhow!("primary storage key missing"),
-            )
-        })?;
+        let storage_key = match known_primary {
+            Some(key) => key,
+            None => self.primary_key(&row.uuid).await?.ok_or_else(|| {
+                AppError::internal(
+                    "account_key",
+                    anyhow::anyhow!("primary storage key missing"),
+                )
+            })?,
+        };
         Ok(Actor {
             uuid: row.uuid.clone(),
             kind,

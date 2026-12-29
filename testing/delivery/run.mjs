@@ -272,6 +272,60 @@ const tests = {
     limit("questions to Accounts for one request", questions, 0.02);
     return `GET /schedules: ${each.toFixed(1)} statements, ${questions.toFixed(2)} questions to Accounts, ${ms.toFixed(1)} ms`;
   },
+  /** Sign-outs arrive over the event stream (even when the worker was away), and Accounts away gives 503. */
+  async signout() {
+    // 1. Live TokenChecker sign-out on the sign_outs stream.
+    const live = await silicon("live-out");
+    await must(200, call(live.token, "GET", "/schedules"));
+    await until("TokenChecker sign_outs stream", 10, async () =>
+      (await stand("streams")).subscribers.some((key) => key.startsWith("sign_outs:")),
+    );
+    await stand("signout", { uuid: live.uuid, token: live.token, only_sign_outs: true });
+    await until("TokenChecker forgets live token", 10, async () => {
+      const answer = await call(live.token, "GET", "/schedules");
+      return answer.status === 401 && answer.body?.error?.code === "token_revoked";
+    });
+
+    // 2. Worker EventReceiver catches a sign-out that happened while the worker was away (no /webhook/ call).
+    const awayUser = await silicon("away-out");
+    await must(200, call(awayUser.token, "GET", "/schedules"));
+    const first = worker();
+    await until("worker stream subscription and initial ack", 15, async () => {
+      const s = await stand("streams");
+      return s.subscriptions.some((sub) => sub.delivery === "stream" && sub.updates?.includes("custodian_change"))
+        && s.acked["account_events:remind-worker"] !== undefined;
+    });
+    await stop(first);
+    await pause(1_100);
+    // Emit only on account_events (not sign_outs, not /webhook/), while worker is stopped.
+    await stand("signout", { uuid: awayUser.uuid, only_account_events: true });
+    const second = worker();
+    try {
+      await until("revoked_before recorded after worker returns", 15, () =>
+        sql(`SELECT revoked_before IS NOT NULL FROM accounts WHERE uuid = '${awayUser.uuid}'`) === "t",
+      );
+      const refused = await call(awayUser.token, "GET", "/schedules");
+      if (refused.status !== 401 || refused.body?.error?.code !== "token_revoked") {
+        throw new Error(`expected 401 token_revoked after worker reconnected, got ${refused.status}: ${JSON.stringify(refused.body)}`);
+      }
+    } finally {
+      await stop(second);
+    }
+
+    // 3. Accounts away returns 503 for an unknown token and for live-checked deletes.
+    const fresh = await silicon("away-503");
+    const { token: freshToken } = await stand("token", { uuid: fresh.uuid });
+    await stand("accounts_away", { away: true });
+    try {
+      const read = await call(freshToken, "GET", "/schedules");
+      if (read.status !== 503) throw new Error(`expected 503 when Accounts is away, got ${read.status}`);
+      const del = await call(fresh.token, "DELETE", `/schedules/${randomUUID()}`);
+      if (del.status !== 503) throw new Error(`expected 503 on DELETE when Accounts is away, got ${del.status}`);
+    } finally {
+      await stand("accounts_away", { away: false });
+    }
+    return "live sign-out arrived, sign-out while worker was away arrived on reconnect, Accounts away returned 503";
+  },
 };
 
 const names = process.argv.slice(2);
