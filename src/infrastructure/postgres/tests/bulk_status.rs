@@ -3,13 +3,11 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
-use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    FixedClock, TestDatabase, actor, fixture_now, seed_account, seed_due_schedule, service_audit,
-    test_database,
+    FixedClock, TestDatabase, actor, fixture_now, seed_account, seed_due_schedule, test_database,
 };
 use crate::{
     application::schedules::ScheduleService,
@@ -172,15 +170,6 @@ async fn state(pool: &PgPool, id: Uuid) -> anyhow::Result<State> {
     .await?)
 }
 
-async fn status_audits(pool: &PgPool) -> anyhow::Result<Vec<(Option<String>, Value)>> {
-    Ok(sqlx::query_as(
-        "SELECT resource_id, metadata FROM audit_records \
-         WHERE action = 'schedule.status_changed' ORDER BY occurred_at, id",
-    )
-    .fetch_all(pool)
-    .await?)
-}
-
 async fn apply(
     database: &TestDatabase,
     replacement: &BulkScheduleStatusReplacement,
@@ -189,7 +178,7 @@ async fn apply(
 {
     database
         .repository
-        .replace_schedule_statuses_idempotent(replacement, context, &service_audit())
+        .replace_schedule_statuses_idempotent(replacement, context)
         .await
 }
 
@@ -244,7 +233,6 @@ async fn bulk_status_preserves_order_noops_executions_and_exact_replay() -> anyh
             Some(fixture.execution_next_attempt_at)
         )
     );
-    assert_eq!(status_audits(&database.pool).await?.len(), 1);
 
     match apply(&database, &pause, &context).await? {
         IdempotentMutation::Replayed {
@@ -293,7 +281,6 @@ async fn bulk_status_preserves_order_noops_executions_and_exact_replay() -> anyh
         rows.iter()
             .all(|row| row.status == "active" && row.next_run_at == Some(resume_at))
     );
-    assert_eq!(status_audits(&database.pool).await?.len(), 3);
     Ok(())
 }
 
@@ -351,7 +338,6 @@ async fn bulk_status_rolls_back_stale_archived_and_foreign_batches() -> anyhow::
         ),
         before
     );
-    assert!(status_audits(&database.pool).await?.is_empty());
     let reservations: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM idempotency_records WHERE operation = 'schedule.bulk_status'",
     )
@@ -470,7 +456,7 @@ async fn bulk_pause_serializes_after_scheduler_materialization() -> anyhow::Resu
     };
     let mut task = tokio::spawn(async move {
         repository
-            .replace_schedule_statuses_idempotent(&pause, &context, &service_audit())
+            .replace_schedule_statuses_idempotent(&pause, &context)
             .await
     });
     assert!(
@@ -486,7 +472,6 @@ async fn bulk_pause_serializes_after_scheduler_materialization() -> anyhow::Resu
             Uuid::now_v7(),
             now,
             Some(next_run_at),
-            &service_audit(),
         )
         .await?;
     scheduler.commit().await?;

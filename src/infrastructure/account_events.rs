@@ -16,8 +16,8 @@ use uuid::Uuid;
 use super::{
     identity::{IdentityStore, Reread},
     postgres::{
-        ActorType, AuditContext, NewInternalEvent, OwnerCleanup, append_audit, cleanup_owner_data,
-        insert_internal_event_receipt, mark_internal_event_processed, validate_internal_event,
+        NewInternalEvent, OwnerCleanup, cleanup_owner_data, insert_internal_event_receipt,
+        mark_internal_event_processed, validate_internal_event,
     },
     testing::TestEnvironments,
 };
@@ -133,35 +133,8 @@ pub async fn apply(
         transaction.commit().await?;
         return Ok(EventOutcome::Duplicate);
     };
-    let audit = AuditContext {
-        actor_type: ActorType::Application,
-        actor_id: SOURCE.to_owned(),
-        request_id: crate::request_context::current_request_id(),
-    };
-    let outcome = apply_payload(
-        &mut transaction,
-        event,
-        subject,
-        &reread,
-        occurred_at,
-        &audit,
-    )
-    .await?;
-    let processed = mark_internal_event_processed(&mut transaction, row.id, Utc::now()).await?;
-    append_audit(
-        &mut transaction,
-        None,
-        &audit,
-        "accounts_event.applied",
-        "internal_event_receipt",
-        Some(processed.id.to_string()),
-        json!({
-            "event_type": event.event_type,
-            "subject_uuid": subject,
-            "outcome": outcome.as_str(),
-        }),
-    )
-    .await?;
+    let outcome = apply_payload(&mut transaction, event, subject, &reread, occurred_at).await?;
+    mark_internal_event_processed(&mut transaction, row.id, Utc::now()).await?;
     transaction.commit().await?;
     // The authoritative re-read is written after the receipt so a duplicate
     // delivery never repeats it; it is an idempotent upsert.
@@ -178,7 +151,6 @@ async fn apply_payload(
     subject: Option<&str>,
     reread: &Reread,
     occurred_at: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> Result<EventOutcome, AppError> {
     let Some(uuid) = subject else {
         if !matches!(event.payload, WebhookPayload::Ping) {
@@ -246,10 +218,10 @@ async fn apply_payload(
             set_cutoff(transaction, uuid, occurred_at).await?;
         }
         WebhookPayload::MembershipAccessRemoved(_) => {
-            remove_access(transaction, uuid, occurred_at, audit).await?;
+            remove_access(transaction, uuid, occurred_at).await?;
         }
         WebhookPayload::AccountDeleted(_) => {
-            delete_account(transaction, uuid, occurred_at, audit).await?;
+            delete_account(transaction, uuid, occurred_at).await?;
         }
         _ => return Ok(EventOutcome::Ignored),
     }
@@ -298,7 +270,6 @@ async fn remove_access(
     transaction: &mut Tx<'_>,
     uuid: &str,
     occurred_at: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> Result<(), AppError> {
     ensure_row(transaction, uuid, None).await?;
     set_cutoff(transaction, uuid, occurred_at).await?;
@@ -316,7 +287,7 @@ async fn remove_access(
         > 0;
     if suspended {
         let keys = keys_in(transaction, uuid).await?;
-        cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Suspend, audit).await?;
+        cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Suspend).await?;
     }
     Ok(())
 }
@@ -329,7 +300,6 @@ pub(crate) async fn delete_account(
     transaction: &mut Tx<'_>,
     uuid: &str,
     occurred_at: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> Result<(), AppError> {
     ensure_row(transaction, uuid, None).await?;
     set_cutoff(transaction, uuid, occurred_at).await?;
@@ -343,7 +313,7 @@ pub(crate) async fn delete_account(
     .execute(&mut **transaction)
     .await?;
     let keys = keys_in(transaction, uuid).await?;
-    cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Delete, audit).await?;
+    cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Delete).await?;
     for (table, left, right) in [
         ("reminder_viewers", "owner_uuid", "viewer_uuid"),
         ("silicon_allowances", "silicon_uuid", "allowed_uuid"),

@@ -1,5 +1,5 @@
 //! Capacity applies atomically to an account, including migrated storage keys.
-use super::{FixedClock, actor, fixture_now, seed_account, service_audit, test_database};
+use super::{FixedClock, actor, fixture_now, seed_account, test_database};
 use crate::{
     application::schedules::ScheduleService,
     domain::{ActorKind, CreateScheduleCommand, ScheduleKind},
@@ -109,18 +109,17 @@ async fn concurrent_subscriptions_obey_capacity_and_disabled_rows_release_it() -
         None,
     )
     .await?;
-    let audit = service_audit();
     for _ in 0..19 {
         database
             .repository
-            .upsert_hook_destination(&subscription(key), &audit)
+            .upsert_hook_destination(&subscription(key))
             .await?;
     }
     let a = subscription(key);
     let b = subscription(key);
     let (first, second) = tokio::join!(
-        database.repository.upsert_hook_destination(&a, &audit),
-        database.repository.upsert_hook_destination(&b, &audit)
+        database.repository.upsert_hook_destination(&a),
+        database.repository.upsert_hook_destination(&b)
     );
     assert!(matches!(
         (&first, &second),
@@ -131,7 +130,7 @@ async fn concurrent_subscriptions_obey_capacity_and_disabled_rows_release_it() -
         .bind(key).execute(&database.pool).await?;
     database
         .repository
-        .upsert_hook_destination(&subscription(key), &audit)
+        .upsert_hook_destination(&subscription(key))
         .await?;
     Ok(())
 }

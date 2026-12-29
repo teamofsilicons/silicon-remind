@@ -732,3 +732,11 @@ workflow checks each binary on its own runner, packs every target once on Linux 
 deployment reads Remind's Silicon Accounts app and webhook secrets, and the Next.js web replaces the SolidJS web on
 the same host. Dated records from the IAM and Honeycomb era moved to `docs/history/`. The full record is
 `docs/migration/decisions.md` (sections 14 to 17); the production steps are in `docs/migration/cutover.md`.
+
+## 2026-12-29 — D-042 — No audit rows any more
+
+**Status:** Accepted. Amends D-001, D-018 and the archive and deletion records.
+
+Nothing read `audit_records`: no server code, no tool and no other project. Every delivery wrote three rows into it.
+Remind writes no new ones. The table and what it holds stay until its removal is decided. What was deleted is still in
+`deleted_reminders`, and what happened to a reminder is in its executions.

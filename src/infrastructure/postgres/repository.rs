@@ -16,7 +16,7 @@ use crate::domain::is_valid_global_silicon_id;
 
 use super::{
     error::RepositoryError,
-    models::{ActorType, AuditContext, IdempotencyContext, Page, StoredIdempotentResponse},
+    models::{ActorType, IdempotencyContext, Page, StoredIdempotentResponse},
 };
 
 mod delivery;
@@ -257,37 +257,6 @@ async fn complete_idempotency(
     if result.rows_affected() != 1 {
         return Err(RepositoryError::IdempotencyIncomplete);
     }
-    Ok(())
-}
-
-/// Appends one audit record. `org_id` is set only for rows that still carry an
-/// organization from before the move to Silicon Accounts.
-pub(crate) async fn append_audit(
-    transaction: &mut Transaction<'_, Postgres>,
-    org_id: Option<&str>,
-    context: &AuditContext,
-    action: &str,
-    resource_type: &str,
-    resource_id: Option<String>,
-    metadata: Value,
-) -> Result<(), RepositoryError> {
-    sqlx::query(
-        "INSERT INTO audit_records (\
-             id, org_id, actor_type, actor_id, action, resource_type, \
-             resource_id, request_id, metadata\
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(org_id)
-    .bind(context.actor_type.as_str())
-    .bind(&context.actor_id)
-    .bind(action)
-    .bind(resource_type)
-    .bind(resource_id)
-    .bind(&context.request_id)
-    .bind(metadata)
-    .execute(&mut **transaction)
-    .await?;
     Ok(())
 }
 

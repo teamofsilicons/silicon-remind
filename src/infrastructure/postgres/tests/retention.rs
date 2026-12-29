@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{
     claim_execution, fixture_now, materialize_schedule, seed_account, seed_due_schedule,
-    service_audit, test_database,
+    test_database,
 };
 use crate::{
     domain::{ARCHIVE_RETENTION_DAYS, ActorKind, ScheduleSection},
@@ -95,19 +95,18 @@ async fn purge_logs_who_set_it_and_trims_the_oldest() -> anyhow::Result<()> {
         .await?;
     let result = database
         .repository
-        .purge_expired_schedules(fixture.now, 100, "retention-test-worker")
+        .purge_expired_schedules(fixture.now, 100)
         .await?;
     assert_eq!((result.purged, result.logged, result.trimmed), (1, 1, 0));
 
-    let (ledger_id, org_id, owner, silicon_id, purge_after, record): (
-        i64,
+    let (org_id, owner, silicon_id, purge_after, record): (
         Option<String>,
         Uuid,
         String,
         DateTime<Utc>,
         String,
     ) = sqlx::query_as(
-        "SELECT id, org_id, owner_principal_id, silicon_id, purge_after, record_text \
+        "SELECT org_id, owner_principal_id, silicon_id, purge_after, record_text \
              FROM deleted_reminders WHERE schedule_id = $1",
     )
     .bind(fixture.schedule_id)
@@ -147,17 +146,6 @@ async fn purge_logs_who_set_it_and_trims_the_oldest() -> anyhow::Result<()> {
     .fetch_one(&database.pool)
     .await?;
     assert_eq!(remaining, 0);
-    let audit: Value = sqlx::query_scalar(
-        "SELECT metadata FROM audit_records WHERE action = 'schedule.purged' AND resource_id = $1",
-    )
-    .bind(fixture.schedule_id.to_string())
-    .fetch_one(&database.pool)
-    .await?;
-    assert_eq!(
-        audit,
-        json!({"deleted_reminder_id": ledger_id, "purge_reason": "deleted"})
-    );
-
     // Trimming keeps the deterministic newest records.
     assert_eq!(DELETED_REMINDER_LEDGER_LIMIT, 100_000);
     let mut newest = Vec::new();
@@ -208,7 +196,7 @@ async fn purge_logs_who_set_it_and_trims_the_oldest() -> anyhow::Result<()> {
     assert!(matches!(
         database
             .repository
-            .purge_expired_schedules(conflict.now, 100, "retention-test-worker")
+            .purge_expired_schedules(conflict.now, 100)
             .await,
         Err(RepositoryError::Database(_))
     ));
@@ -269,7 +257,7 @@ async fn one_time_materialization_archives_before_delivery_and_purges_as_complet
     let purged_at = completed_at + Duration::days(ARCHIVE_RETENTION_DAYS) + Duration::seconds(1);
     let result = database
         .repository
-        .purge_expired_schedules(purged_at, 100, "completed-purge")
+        .purge_expired_schedules(purged_at, 100)
         .await?;
     assert_eq!((result.purged, result.logged), (1, 1));
     let (reason, archived_at): (String, DateTime<Utc>) = sqlx::query_as(
@@ -302,7 +290,7 @@ async fn sections_partition_current_and_archived_and_archive_cancels_pending_wor
     assert!(
         database
             .repository
-            .archive_schedule(&[manual_key], manual, archived_at, &service_audit())
+            .archive_schedule(&[manual_key], manual, archived_at)
             .await?
     );
     // Repeating the archive neither extends retention nor fails.
@@ -315,12 +303,7 @@ async fn sections_partition_current_and_archived_and_archive_cancels_pending_wor
     assert!(
         !database
             .repository
-            .archive_schedule(
-                &[manual_key],
-                manual,
-                archived_at + Duration::days(1),
-                &service_audit()
-            )
+            .archive_schedule(&[manual_key], manual, archived_at + Duration::days(1))
             .await?
     );
     assert_eq!(
@@ -336,7 +319,7 @@ async fn sections_partition_current_and_archived_and_archive_cancels_pending_wor
     assert!(matches!(
         database
             .repository
-            .archive_schedule(&[current_key], manual, archived_at, &service_audit())
+            .archive_schedule(&[current_key], manual, archived_at)
             .await,
         Err(RepositoryError::NotFound)
     ));

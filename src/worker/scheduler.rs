@@ -13,9 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     domain::{CronExpression, ScheduleValidationError},
-    infrastructure::postgres::{
-        ActorType, AuditContext, PostgresRepository, RepositoryError, ScheduleRow,
-    },
+    infrastructure::postgres::{PostgresRepository, RepositoryError, ScheduleRow},
     metrics::Metrics,
 };
 
@@ -81,7 +79,6 @@ impl LeftOut {
 /// is saved.
 pub async fn materialize_due(
     repository: &PostgresRepository,
-    worker_id: &str,
     now: DateTime<Utc>,
     limit: u32,
     metrics: &Metrics,
@@ -91,17 +88,12 @@ pub async fn materialize_due(
     let schedules = repository
         .lock_due_schedules(&mut transaction, now, limit, &left_out.now())
         .await?;
-    let audit = AuditContext {
-        actor_type: ActorType::System,
-        actor_id: worker_id.to_owned(),
-        request_id: None,
-    };
     let mut inserted = 0_u64;
 
     for schedule in schedules {
         // A savepoint for each: what fails is taken back alone.
         let mut one = transaction.begin().await.map_err(RepositoryError::from)?;
-        match materialize_one(repository, &mut one, &schedule, now, &audit).await {
+        match materialize_one(repository, &mut one, &schedule, now).await {
             Ok(new) => {
                 one.commit().await.map_err(RepositoryError::from)?;
                 left_out.remove(schedule.id);
@@ -131,7 +123,6 @@ async fn materialize_one(
     transaction: &mut Transaction<'_, Postgres>,
     schedule: &ScheduleRow,
     now: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> anyhow::Result<bool> {
     let next_run_at = next_after_materialization(
         &schedule.timezone,
@@ -140,14 +131,7 @@ async fn materialize_one(
         now,
     )?;
     let occurrence = repository
-        .materialize_locked_occurrence(
-            transaction,
-            schedule,
-            Uuid::now_v7(),
-            now,
-            next_run_at,
-            audit,
-        )
+        .materialize_locked_occurrence(transaction, schedule, Uuid::now_v7(), now, next_run_at)
         .await?;
     Ok(occurrence.inserted)
 }

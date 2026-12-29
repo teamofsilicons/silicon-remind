@@ -814,13 +814,7 @@ pub(crate) async fn apply_summary(pool: &PgPool, summary: &AccountSummary) -> Re
     .execute(&mut *transaction)
     .await?;
     if deleted {
-        let audit = super::postgres::AuditContext {
-            actor_type: super::postgres::ActorType::Application,
-            actor_id: "silicon-accounts".to_owned(),
-            request_id: crate::request_context::current_request_id(),
-        };
-        super::account_events::delete_account(&mut transaction, &summary.uuid, Utc::now(), &audit)
-            .await?;
+        super::account_events::delete_account(&mut transaction, &summary.uuid, Utc::now()).await?;
     }
     transaction.commit().await?;
     Ok(())

@@ -3,20 +3,17 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::domain::ARCHIVE_RETENTION_DAYS;
-
 use super::{
     EXECUTION_COLUMNS, EXECUTION_RETURNING_COLUMNS, OWNER_IS_LIVE, PostgresRepository,
-    SCHEDULE_COLUMNS, append_audit, milliseconds, validate_failure_reason, validate_worker_id,
+    SCHEDULE_COLUMNS, milliseconds, validate_failure_reason, validate_worker_id,
     validate_worker_limit,
 };
 use crate::infrastructure::postgres::{
     error::RepositoryError,
-    models::{ActorType, AuditContext, DueMaterialization, ExecutionRow, ScheduleRow},
+    models::{DueMaterialization, ExecutionRow, ScheduleRow},
 };
 
 /// A claim that was still this worker's, and now lasts one full lease longer.
@@ -44,7 +41,6 @@ struct MaterializationGeneration {
     scheduled_for: DateTime<Utc>,
     schedule_version: i64,
     schedule_kind: &'static str,
-    last_of_recurring: bool,
 }
 
 impl PostgresRepository {
@@ -118,7 +114,6 @@ impl PostgresRepository {
         execution_id: Uuid,
         worker_now: DateTime<Utc>,
         next_run_at: Option<DateTime<Utc>>,
-        audit: &AuditContext,
     ) -> Result<DueMaterialization, RepositoryError> {
         let generation = materialization_generation(schedule, worker_now, next_run_at)?;
         let insert_sql = format!(
@@ -182,16 +177,6 @@ impl PostgresRepository {
         if advanced_version != Some(generation.schedule_version) {
             return Err(RepositoryError::InvalidState);
         }
-        append_materialization_audits(
-            transaction,
-            schedule,
-            &execution,
-            generation,
-            worker_now,
-            inserted,
-            audit,
-        )
-        .await?;
         Ok(DueMaterialization {
             execution,
             inserted,
@@ -250,22 +235,6 @@ impl PostgresRepository {
             .bind(lease)
             .fetch_all(&mut *transaction)
             .await?;
-        let audit = system_audit(worker_id);
-        for row in &rows {
-            append_audit(
-                &mut transaction,
-                row.org_id.as_deref(),
-                &audit,
-                "execution.delivery_claimed",
-                "execution",
-                Some(row.id.to_string()),
-                json!({
-                    "attempt_count": row.attempt_count,
-                    "lease_expires_at": row.lease_expires_at,
-                }),
-            )
-            .await?;
-        }
         transaction.commit().await?;
         Ok(rows)
     }
@@ -480,17 +449,6 @@ impl PostgresRepository {
             .fetch_optional(&mut *transaction)
             .await?
             .ok_or(RepositoryError::LeaseLost)?;
-        append_worker_execution_audit(
-            &mut transaction,
-            &execution,
-            worker_id,
-            "execution.delivered",
-            json!({
-                "attempt_count": execution.attempt_count,
-                "hook_event_id": hook_event_id,
-            }),
-        )
-        .await?;
         transaction.commit().await?;
         Ok(execution)
     }
@@ -535,17 +493,6 @@ impl PostgresRepository {
             .fetch_optional(&mut *transaction)
             .await?
             .ok_or(RepositoryError::LeaseLost)?;
-        append_worker_execution_audit(
-            &mut transaction,
-            &execution,
-            worker_id,
-            "execution.delivery_retry_scheduled",
-            json!({
-                "attempt_count": execution.attempt_count,
-                "next_attempt_at": execution.next_attempt_at,
-            }),
-        )
-        .await?;
         transaction.commit().await?;
         Ok(execution)
     }
@@ -586,85 +533,9 @@ impl PostgresRepository {
             .fetch_optional(&mut *transaction)
             .await?
             .ok_or(RepositoryError::LeaseLost)?;
-        append_worker_execution_audit(
-            &mut transaction,
-            &execution,
-            worker_id,
-            "execution.delivery_failed",
-            json!({ "attempt_count": execution.attempt_count }),
-        )
-        .await?;
         transaction.commit().await?;
         Ok(execution)
     }
-}
-
-fn system_audit(worker_id: &str) -> AuditContext {
-    AuditContext {
-        actor_type: ActorType::System,
-        actor_id: worker_id.to_owned(),
-        request_id: None,
-    }
-}
-
-async fn append_materialization_audits(
-    transaction: &mut Transaction<'_, Postgres>,
-    schedule: &ScheduleRow,
-    execution: &ExecutionRow,
-    generation: MaterializationGeneration,
-    worker_now: DateTime<Utc>,
-    inserted: bool,
-    audit: &AuditContext,
-) -> Result<(), RepositoryError> {
-    if inserted {
-        append_audit(
-            transaction,
-            schedule.org_id.as_deref(),
-            audit,
-            "execution.materialized",
-            "execution",
-            Some(execution.id.to_string()),
-            json!({
-                "schedule_id": schedule.id,
-                "schedule_version": generation.schedule_version,
-                "schedule_kind": generation.schedule_kind,
-                "scheduled_for": generation.scheduled_for,
-                "coalesced": schedule.schedule_kind == "recurring"
-                    && generation.scheduled_for < worker_now,
-            }),
-        )
-        .await?;
-    }
-    if generation.last_of_recurring {
-        append_audit(
-            transaction,
-            schedule.org_id.as_deref(),
-            audit,
-            "schedule.status_changed",
-            "schedule",
-            Some(schedule.id.to_string()),
-            json!({"status": "paused", "reason": "no_next_time", "execution_id": execution.id}),
-        )
-        .await?;
-    }
-    if generation.schedule_kind == "one_time" {
-        append_audit(
-            transaction,
-            schedule.org_id.as_deref(),
-            audit,
-            "schedule.archived",
-            "schedule",
-            Some(schedule.id.to_string()),
-            json!({
-                "execution_id": execution.id,
-                "reason": "one_time_triggered",
-                "retention_days": ARCHIVE_RETENTION_DAYS,
-                "scheduled_for": generation.scheduled_for,
-            }),
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 fn materialization_generation(
@@ -706,7 +577,6 @@ fn materialization_generation(
         scheduled_for,
         schedule_version,
         schedule_kind,
-        last_of_recurring: schedule_kind == "recurring" && next_run_at.is_none(),
     })
 }
 
@@ -731,23 +601,4 @@ async fn lock_live_delivery_schedule(
         return Err(RepositoryError::LeaseLost);
     }
     Ok(())
-}
-
-async fn append_worker_execution_audit(
-    transaction: &mut Transaction<'_, Postgres>,
-    execution: &ExecutionRow,
-    worker_id: &str,
-    action: &str,
-    metadata: Value,
-) -> Result<(), RepositoryError> {
-    append_audit(
-        transaction,
-        execution.org_id.as_deref(),
-        &system_audit(worker_id),
-        action,
-        "execution",
-        Some(execution.id.to_string()),
-        metadata,
-    )
-    .await
 }

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::domain::{AccountRef, ScheduleSection};
 
-/// An actor category accepted by persistence and audit records.
+/// An actor category accepted by persistence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActorType {
     /// A Carbon account.
@@ -31,17 +31,6 @@ impl ActorType {
             Self::System => "system",
         }
     }
-}
-
-/// Redacted actor and request attribution written to append-only audit records.
-#[derive(Clone, Debug)]
-pub struct AuditContext {
-    /// Actor category.
-    pub actor_type: ActorType,
-    /// Silicon Accounts uuid, app id, or internal worker identifier.
-    pub actor_id: String,
-    /// Request correlation identifier, when the operation has one.
-    pub request_id: Option<String>,
 }
 
 /// Request identity used to scope an idempotency key.

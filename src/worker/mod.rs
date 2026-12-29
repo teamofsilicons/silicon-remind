@@ -259,7 +259,6 @@ async fn deliver_reminders(runtime: &WorkerRuntime) {
         run_work_cycle(
             &runtime.repository,
             &runtime.delivery,
-            &runtime.worker_id,
             runtime.batch_size,
             &runtime.metrics,
             &runtime.left_out,
@@ -339,7 +338,6 @@ async fn sweep_expired_once(runtime: &WorkerRuntime) {
         retention::sweep(
             &runtime.repository,
             &runtime.encryption,
-            &runtime.worker_id,
             runtime.repository.now().await?,
             runtime.retention_batch_size,
         )
@@ -368,7 +366,6 @@ async fn sweep_expired_once(runtime: &WorkerRuntime) {
 async fn run_work_cycle(
     repository: &PostgresRepository,
     delivery: &delivery::DeliveryProcessor,
-    worker_id: &str,
     batch_size: u32,
     metrics: &Metrics,
     left_out: &scheduler::LeftOut,
@@ -381,10 +378,7 @@ async fn run_work_cycle(
             return;
         }
     };
-    match repository
-        .cleanup_revoked_resources(now, batch_size, worker_id)
-        .await
-    {
+    match repository.cleanup_revoked_resources(now, batch_size).await {
         Ok(result) if result != postgres::RevokedResourceCleanup::default() => {
             tracing::info!(
                 schedules_deleted = result.schedules_deleted,
@@ -400,9 +394,7 @@ async fn run_work_cycle(
         }
     }
 
-    match scheduler::materialize_due(repository, worker_id, now, batch_size, metrics, left_out)
-        .await
-    {
+    match scheduler::materialize_due(repository, now, batch_size, metrics, left_out).await {
         Ok(count) if count > 0 => {
             tracing::debug!(count, "materialized due reminder executions");
         }
@@ -448,7 +440,6 @@ async fn run_test_cycles(
             run_work_cycle(
                 &repository,
                 &delivery,
-                &runtime.worker_id,
                 runtime.batch_size,
                 &runtime.metrics,
                 &runtime.left_out,
@@ -457,7 +448,6 @@ async fn run_test_cycles(
             retention::sweep(
                 &repository,
                 &runtime.encryption,
-                &runtime.worker_id,
                 repository.now().await?,
                 runtime.retention_batch_size,
             )

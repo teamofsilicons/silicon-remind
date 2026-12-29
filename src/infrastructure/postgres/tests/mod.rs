@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{ActorType, AuditContext, PostgresRepository, migrate};
+use super::{PostgresRepository, migrate};
 use crate::{
     application::ports::Clock,
     domain::{Actor, ActorKind},
@@ -56,14 +56,6 @@ pub(super) struct FixedClock(pub(super) DateTime<Utc>);
 impl Clock for FixedClock {
     fn now(&self) -> DateTime<Utc> {
         self.0
-    }
-}
-
-pub(super) fn service_audit() -> AuditContext {
-    AuditContext {
-        actor_type: ActorType::Service,
-        actor_id: "repository-test".to_owned(),
-        request_id: Some("req_repository_test".to_owned()),
     }
 }
 
@@ -250,7 +242,6 @@ pub(super) async fn materialize_schedule(
             Uuid::now_v7(),
             now,
             next_run_at,
-            &service_audit(),
         )
         .await?;
     transaction.commit().await?;

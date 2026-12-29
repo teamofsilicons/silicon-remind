@@ -61,7 +61,6 @@ impl Due {
         let now = state.repository.now().await?;
         materialize_due(
             &state.repository,
-            "test",
             now,
             4,
             &Metrics::new(),
@@ -366,8 +365,7 @@ async fn a_broken_reminder_stops_nobody_else() -> anyhow::Result<()> {
     let mut created = Vec::new();
     for _ in 0..4 {
         let now = state.repository.now().await?;
-        created
-            .push(materialize_due(&state.repository, "test", now, 1, &metrics, &left_out).await?);
+        created.push(materialize_due(&state.repository, now, 1, &metrics, &left_out).await?);
     }
     assert_eq!(
         created,
@@ -384,7 +382,7 @@ async fn a_broken_reminder_stops_nobody_else() -> anyhow::Result<()> {
     // A new worker tries them again, also all in one batch.
     let now = state.repository.now().await?;
     let again = LeftOut::default();
-    materialize_due(&state.repository, "new", now, 100, &metrics, &again).await?;
+    materialize_due(&state.repository, now, 100, &metrics, &again).await?;
     assert_eq!(metrics.reminders_left_out.get(), 4);
     Ok(())
 }
@@ -490,7 +488,7 @@ async fn after_materializing(
         .execute(&harness.pool)
         .await?;
         let left_out = LeftOut::default();
-        materialize_due(&state.repository, "test", now, 1, &metrics, &left_out).await?;
+        materialize_due(&state.repository, now, 1, &metrics, &left_out).await?;
     }
     let made = sqlx::query_scalar("SELECT count(*) FROM executions")
         .fetch_one(&harness.pool)

@@ -36,7 +36,6 @@ const REQUIRED_SCHEMA_FIELDS: &[(&str, &str)] = &[
     ("idempotency_records", "request_hash"),
     ("idempotency_records", "response_body"),
     ("internal_event_receipts", "payload_hash"),
-    ("audit_records", "action"),
     ("accounts", "uuid"),
     ("accounts", "revoked_before"),
     ("account_keys", "storage_id"),
