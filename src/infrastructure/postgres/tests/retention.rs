@@ -6,13 +6,13 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    claim_execution, fixture_now, materialize_schedule, seed_account, seed_due_schedule,
+    ROOM, claim_execution, fixture_now, materialize_schedule, seed_account, seed_due_schedule,
     test_database,
 };
 use crate::{
     domain::{ARCHIVE_RETENTION_DAYS, ActorKind, ScheduleSection},
     infrastructure::postgres::{
-        ListSchedules, RepositoryError,
+        ListSchedules, Outcome, RepositoryError, Settled,
         repository::{DELETED_REMINDER_LEDGER_LIMIT, trim_deleted_reminder_ledger},
     },
 };
@@ -71,6 +71,15 @@ async fn seed_expired(pool: &PgPool, owner_key: Uuid) -> anyhow::Result<Purge> {
         owner_key,
         last_trigger,
     })
+}
+
+fn settled(execution_id: Uuid, outcome: Outcome) -> Settled {
+    Settled {
+        execution_id,
+        ting: "accepted",
+        webhooks: "delivered",
+        outcome,
+    }
 }
 
 #[tokio::test]
@@ -245,11 +254,10 @@ async fn one_time_materialization_archives_before_delivery_and_purges_as_complet
     claim_execution(&database.repository, execution.id, worker_now).await?;
     database
         .repository
-        .mark_delivery_succeeded(
-            execution.id,
+        .settle_deliveries(
             "execution-test-worker",
-            Some(Uuid::now_v7()),
             worker_now + Duration::seconds(1),
+            &[settled(execution.id, Outcome::Delivered(true))],
         )
         .await?;
     assert_eq!(state(one_time).await?, before);
@@ -424,7 +432,7 @@ async fn expired_archives_are_hidden_and_cannot_resume_delivery() -> anyhow::Res
                 "expiry-worker",
                 now,
                 std::time::Duration::from_secs(300),
-                100
+                &ROOM
             )
             .await?
             .is_empty()
@@ -442,12 +450,19 @@ async fn expired_archives_are_hidden_and_cannot_resume_delivery() -> anyhow::Res
             .await?
             .is_none()
     );
-    assert!(matches!(
+    assert!(
         database
             .repository
-            .mark_delivery_failed(leased, "expired-lease-worker", now, "must remain expired")
-            .await,
-        Err(RepositoryError::LeaseLost)
-    ));
+            .settle_deliveries(
+                "expired-lease-worker",
+                now,
+                &[settled(
+                    leased,
+                    Outcome::Failed("must remain expired".to_owned())
+                )],
+            )
+            .await?
+            .is_empty()
+    );
     Ok(())
 }

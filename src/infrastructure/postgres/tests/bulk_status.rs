@@ -466,13 +466,7 @@ async fn bulk_pause_serializes_after_scheduler_materialization() -> anyhow::Resu
     );
     let materialized = database
         .repository
-        .materialize_locked_occurrence(
-            &mut scheduler,
-            &schedule,
-            Uuid::now_v7(),
-            now,
-            Some(next_run_at),
-        )
+        .materialize_locked_occurrences(&mut scheduler, &[(&schedule, Some(next_run_at))], now)
         .await?;
     scheduler.commit().await?;
     assert!(matches!(task.await?, Err(RepositoryError::VersionConflict)));
@@ -481,6 +475,6 @@ async fn bulk_pause_serializes_after_scheduler_materialization() -> anyhow::Resu
         (status.as_str(), next, version),
         ("active", Some(next_run_at), 2)
     );
-    assert!(materialized.inserted);
+    assert_eq!(materialized, 1);
     Ok(())
 }

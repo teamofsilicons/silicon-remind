@@ -7,13 +7,12 @@ use sqlx::{AssertSqlSafe, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    EXECUTION_COLUMNS, EXECUTION_RETURNING_COLUMNS, OWNER_IS_LIVE, PostgresRepository,
-    SCHEDULE_COLUMNS, milliseconds, validate_failure_reason, validate_worker_id,
-    validate_worker_limit,
+    EXECUTION_COLUMNS, OWNER_IS_LIVE, PostgresRepository, SCHEDULE_COLUMNS, milliseconds,
+    row_count, validate_failure_reason, validate_worker_id, validate_worker_limit,
 };
 use crate::infrastructure::postgres::{
     error::RepositoryError,
-    models::{DueMaterialization, ExecutionRow, ScheduleRow},
+    models::{ExecutionRow, ScheduleRow},
 };
 
 /// A claim that was still this worker's, and now lasts one full lease longer.
@@ -36,12 +35,85 @@ pub struct WebhookAnswer {
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct MaterializationGeneration {
-    scheduled_for: DateTime<Utc>,
-    schedule_version: i64,
-    schedule_kind: &'static str,
+/// A claimed occurrence and what the worker has to know about its owner.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct Claim {
+    /// The occurrence, as claimed.
+    #[sqlx(flatten)]
+    pub execution: ExecutionRow,
+    /// The storage key of the reminder's owner.
+    pub owner_key: Uuid,
+    /// Whether webhooks have to be asked. Without them only Ting is left, which is quick.
+    pub webhooks: bool,
 }
+
+/// How much a worker can start right now.
+#[derive(Clone, Debug, Default)]
+pub struct Room {
+    /// Occurrences that only go to Ting.
+    pub quick: u32,
+    /// Occurrences that also go to webhooks.
+    pub webhooks: u32,
+    /// Most occurrences with webhooks under way for one owner, so that somebody whose webhooks
+    /// never answer cannot take every place.
+    pub each_owner: u32,
+    /// The owners of those under way, one entry for each.
+    pub busy: Vec<Uuid>,
+}
+
+/// When the next schedule or claimable delivery comes due, relative to PostgreSQL's clock.
+#[derive(Clone, Copy, Debug)]
+pub struct NextDue {
+    /// PostgreSQL's clock at the moment of the check, in seconds since 1970.
+    pub now_epoch: f64,
+    /// How long until the earliest active schedule is due (`Some(ZERO)` if due now).
+    pub schedule: Option<Duration>,
+    /// How long until the earliest claimable delivery is due (`Some(ZERO)` if due now).
+    pub delivery: Option<Duration>,
+}
+
+/// How a round of tries ended.
+#[derive(Clone, Debug)]
+pub struct Settled {
+    /// The occurrence.
+    pub execution_id: Uuid,
+    /// Ting's status.
+    pub ting: &'static str,
+    /// The webhooks' status.
+    pub webhooks: &'static str,
+    /// What becomes of the occurrence.
+    pub outcome: Outcome,
+}
+
+/// What becomes of an occurrence after a round of tries.
+#[derive(Clone, Debug)]
+pub enum Outcome {
+    /// Done. `true` when a webhook took it: then the receipt column is set.
+    Delivered(bool),
+    /// Tried again after this long.
+    Again(Duration, String),
+    /// Given up.
+    Failed(String),
+}
+
+/// The occurrence has to be tried now, or still, by somebody. `$1` is the time.
+const CLAIMABLE: &str = "e.status IN ('pending', 'retrying') AND s.deleted_at IS NULL \
+    AND (s.purge_after IS NULL OR s.purge_after > COALESCE($1, statement_timestamp()))";
+
+/// Webhooks of the owner `s` have to be asked about `e`, or gave an answer already.
+const HAS_WEBHOOKS: &str = "(e.webhook_status IN ('pending', 'untracked') AND (\
+    EXISTS (SELECT 1 FROM execution_webhook_deliveries w WHERE w.execution_id = e.id) \
+    OR EXISTS (SELECT 1 FROM hook_destinations d WHERE d.disabled_at IS NULL \
+        AND d.owner_principal_id IN (SELECT s.owner_principal_id \
+            UNION ALL SELECT sibling.storage_id FROM account_keys own \
+            JOIN account_keys sibling ON sibling.account_uuid = own.account_uuid \
+            WHERE own.storage_id = s.owner_principal_id))))";
+
+/// Whether the worker has room for `e`: `$2` for quick ones, `$3` with webhooks, `$4` for each
+/// owner, whose running ones are `$5`.
+const HAS_ROOM: &str = "CASE WHEN h.webhooks \
+    THEN $3 > 0 AND (SELECT count(*) FROM unnest($5::uuid[]) b(owner) WHERE b.owner = s.owner_principal_id) < $4 \
+    ELSE $2 > 0 END";
 
 impl PostgresRepository {
     /// The database's time. Copies on different machines agree on it, unlike on their own clocks.
@@ -60,7 +132,7 @@ impl PostgresRepository {
     /// ones in `left_out`.
     ///
     /// The caller computes each recurring schedule's next occurrence, calls
-    /// [`Self::materialize_locked_occurrence`] for every row, then commits the
+    /// [`Self::materialize_locked_occurrences`] for the batch, then commits the
     /// same transaction. Rolling back releases every claim unchanged.
     ///
     /// # Errors
@@ -93,99 +165,138 @@ impl PostgresRepository {
             .map_err(RepositoryError::from)
     }
 
-    /// Materializes one occurrence of a schedule locked by
-    /// [`Self::lock_due_schedules`] and advances the schedule atomically.
+    /// Turns schedules locked by [`Self::lock_due_schedules`] into occurrences, and moves each on
+    /// to its next time, in the same transaction. Returns how many occurrences are new.
     ///
-    /// For recurring schedules `next_run_at` must be the first occurrence
-    /// strictly after `worker_now`, or `None` when there is none: then the schedule is paused. For
-    /// one-time schedules it must be `None`.
+    /// For recurring schedules the next time must be the first one strictly after `worker_now`, or
+    /// `None` when there is none: then the schedule is paused. For one-time schedules it must be
+    /// `None`.
     ///
     /// An occurrence that exists already is not created again. That happens when its schedule was
     /// edited in the same moment in which it came due.
     ///
     /// # Errors
     ///
-    /// Returns invalid input/state when the row is no longer due or the
+    /// Returns invalid input/state when a row is no longer due or the
     /// advancement violates the schedule kind, and a database error otherwise.
-    pub async fn materialize_locked_occurrence(
+    pub async fn materialize_locked_occurrences(
         &self,
         transaction: &mut Transaction<'_, Postgres>,
-        schedule: &ScheduleRow,
-        execution_id: Uuid,
+        schedules: &[(&ScheduleRow, Option<DateTime<Utc>>)],
         worker_now: DateTime<Utc>,
-        next_run_at: Option<DateTime<Utc>>,
-    ) -> Result<DueMaterialization, RepositoryError> {
-        let generation = materialization_generation(schedule, worker_now, next_run_at)?;
-        let insert_sql = format!(
+    ) -> Result<u64, RepositoryError> {
+        if schedules.is_empty() {
+            return Ok(0);
+        }
+        for (schedule, next) in schedules {
+            validate_materialization(schedule, worker_now, *next)?;
+        }
+        let executions: Vec<Uuid> = schedules.iter().map(|_| Uuid::now_v7()).collect();
+        let ids: Vec<Uuid> = schedules.iter().map(|(schedule, _)| schedule.id).collect();
+        let versions: Vec<i64> = schedules.iter().map(|(row, _)| row.version).collect();
+        let next: Vec<Option<DateTime<Utc>>> = schedules.iter().map(|(_, next)| *next).collect();
+        let inserted = sqlx::query(
             "INSERT INTO executions (\
                  id, schedule_id, org_id, silicon_id, schedule_version, \
-                 schedule_kind, scheduled_for, reminder_text, timezone, \
-                 status, next_attempt_at\
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10) \
-             ON CONFLICT (schedule_id, scheduled_for) DO NOTHING \
-             RETURNING {EXECUTION_RETURNING_COLUMNS}"
-        );
-        let inserted_row = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(insert_sql))
-            .bind(execution_id)
-            .bind(schedule.id)
-            .bind(&schedule.org_id)
-            .bind(&schedule.silicon_id)
-            .bind(generation.schedule_version)
-            .bind(generation.schedule_kind)
-            .bind(generation.scheduled_for)
-            .bind(&schedule.text)
-            .bind(&schedule.timezone)
-            .bind(worker_now)
-            .fetch_optional(&mut **transaction)
-            .await?;
-        let inserted = inserted_row.is_some();
-        let execution = if let Some(row) = inserted_row {
-            row
-        } else {
-            let select_sql = format!(
-                "SELECT {EXECUTION_COLUMNS} FROM executions e \
-                 WHERE e.schedule_id = $1 AND e.scheduled_for = $2"
-            );
-            sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(select_sql))
-                .bind(schedule.id)
-                .bind(generation.scheduled_for)
-                .fetch_optional(&mut **transaction)
-                .await?
-                .ok_or(RepositoryError::InvalidState)?
-        };
-        let advanced_version = sqlx::query_scalar::<_, i64>(
-            "UPDATE schedules SET \
-                 next_run_at = $1, \
-                 status = CASE WHEN schedule_kind = 'one_time' THEN 'completed' \
-                               WHEN $1::timestamptz IS NULL THEN 'paused' ELSE status END, \
-                 completed_at = CASE WHEN schedule_kind = 'one_time' THEN $2 \
-                                     ELSE completed_at END, \
-                 version = version + 1 \
-             WHERE id = $3 AND owner_principal_id = $4 \
-               AND status = 'active' AND deleted_at IS NULL \
-               AND next_run_at IS NOT DISTINCT FROM $5 AND version = $6 \
-             RETURNING version",
+                 schedule_kind, scheduled_for, reminder_text, timezone, status, next_attempt_at\
+             ) \
+             SELECT d.execution, s.id, s.org_id, s.silicon_id, s.version + 1, \
+                 s.schedule_kind, s.next_run_at, s.reminder_text, s.timezone, 'pending', $3 \
+             FROM unnest($1::uuid[], $2::uuid[]) AS d(execution, schedule) \
+             JOIN schedules s ON s.id = d.schedule \
+             ON CONFLICT (schedule_id, scheduled_for) DO NOTHING",
         )
-        .bind(next_run_at)
+        .bind(executions)
+        .bind(&ids)
         .bind(worker_now)
-        .bind(schedule.id)
-        .bind(schedule.owner_principal_id)
-        .bind(generation.scheduled_for)
-        .bind(schedule.version)
-        .fetch_optional(&mut **transaction)
-        .await?;
-        if advanced_version != Some(generation.schedule_version) {
+        .execute(&mut **transaction)
+        .await?
+        .rows_affected();
+        let advanced = sqlx::query(
+            "UPDATE schedules s SET \
+                 next_run_at = d.next, \
+                 status = CASE WHEN s.schedule_kind = 'one_time' THEN 'completed' \
+                               WHEN d.next IS NULL THEN 'paused' ELSE s.status END, \
+                 completed_at = CASE WHEN s.schedule_kind = 'one_time' THEN $4 \
+                                     ELSE s.completed_at END, \
+                 version = s.version + 1 \
+             FROM unnest($1::uuid[], $2::bigint[], $3::timestamptz[]) AS d(schedule, version, next) \
+             WHERE s.id = d.schedule AND s.version = d.version \
+               AND s.status = 'active' AND s.deleted_at IS NULL AND s.next_run_at <= $4",
+        )
+        .bind(&ids)
+        .bind(versions)
+        .bind(next)
+        .bind(worker_now)
+        .execute(&mut **transaction)
+        .await?
+        .rows_affected();
+        if advanced != row_count(schedules.len())? {
             return Err(RepositoryError::InvalidState);
         }
-        Ok(DueMaterialization {
-            execution,
-            inserted,
+        Ok(inserted)
+    }
+
+    /// How long until the first reminder comes due, without the ones in `left_out`, and until the
+    /// first delivery can be claimed for which there is room. Zero when that is now or was
+    /// before, `None` when there is nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error.
+    pub async fn next_due(
+        &self,
+        left_out: &[Uuid],
+        room: &Room,
+    ) -> Result<NextDue, RepositoryError> {
+        let sql = format!(
+            "WITH deliveries AS (\
+                 (SELECT e.next_attempt_at AS due \
+                  FROM executions e JOIN schedules s ON s.id = e.schedule_id \
+                  CROSS JOIN LATERAL (SELECT {HAS_WEBHOOKS} AS webhooks) h \
+                  WHERE {CLAIMABLE} AND {OWNER_IS_LIVE} AND {HAS_ROOM} AND e.lease_expires_at IS NULL \
+                  ORDER BY e.next_attempt_at LIMIT 1) \
+                 UNION ALL \
+                 (SELECT GREATEST(e.lease_expires_at, e.next_attempt_at) \
+                  FROM executions e JOIN schedules s ON s.id = e.schedule_id \
+                  CROSS JOIN LATERAL (SELECT {HAS_WEBHOOKS} AS webhooks) h \
+                  WHERE {CLAIMABLE} AND {OWNER_IS_LIVE} AND {HAS_ROOM} AND e.lease_expires_at IS NOT NULL \
+                  ORDER BY e.lease_expires_at LIMIT 1)\
+             ) \
+             SELECT \
+                 extract(epoch FROM clock_timestamp())::float8, \
+                 (SELECT extract(epoch FROM s.next_run_at - clock_timestamp())::float8 FROM schedules s \
+                  WHERE s.status = 'active' AND s.deleted_at IS NULL AND s.next_run_at IS NOT NULL \
+                    AND s.id <> ALL($6) AND {OWNER_IS_LIVE} \
+                  ORDER BY s.next_run_at LIMIT 1), \
+                 (SELECT extract(epoch FROM min(due) - clock_timestamp())::float8 FROM deliveries)"
+        );
+        let (now_epoch, schedule, delivery): (f64, Option<f64>, Option<f64>) =
+            sqlx::query_as(AssertSqlSafe(sql))
+                .bind(None::<DateTime<Utc>>)
+                .bind(i64::from(room.quick))
+                .bind(i64::from(room.webhooks))
+                .bind(i64::from(room.each_owner))
+                .bind(&room.busy)
+                .bind(left_out)
+                .fetch_one(&self.pool)
+                .await?;
+        let wait = |seconds: f64| {
+            // A date further away than a duration can hold is as good as never.
+            Duration::try_from_secs_f64(seconds.max(0.0)).unwrap_or(Duration::MAX)
+        };
+        Ok(NextDue {
+            now_epoch,
+            schedule: schedule.map(wait),
+            delivery: delivery.map(wait),
         })
     }
 
-    /// Acquires bounded delivery leases with `FOR UPDATE SKIP LOCKED`. Expired
-    /// leases are reclaimable; archived schedules and owners who may no longer
+    /// Claims deliveries that are due with `FOR UPDATE SKIP LOCKED`, as many as there is `room`
+    /// for. Expired claims can be taken over; archived schedules and owners who may no longer
     /// receive reminders are excluded.
+    ///
+    /// It looks at a bounded number of rows. When it returned something, there may be more.
     ///
     /// Here and below, `now` is `None` in the running service: the time then comes from the
     /// database, so copies whose clocks differ still agree on when a lease ends. Tests pass a time.
@@ -198,45 +309,88 @@ impl PostgresRepository {
         worker_id: &str,
         now: impl Into<Option<DateTime<Utc>>>,
         lease_duration: Duration,
-        limit: u32,
-    ) -> Result<Vec<ExecutionRow>, RepositoryError> {
+        room: &Room,
+    ) -> Result<Vec<Claim>, RepositoryError> {
         validate_worker_id(worker_id)?;
-        validate_worker_limit(limit)?;
-        let lease = milliseconds(lease_duration)?;
-        let mut transaction = self.pool.begin().await?;
+        if room.quick == 0 && room.webhooks == 0 {
+            return Ok(Vec::new());
+        }
         let sql = format!(
-            "WITH candidates AS (\
-                 SELECT e.id FROM executions e \
-                 JOIN schedules s ON s.id = e.schedule_id \
-                 WHERE e.status IN ('pending', 'retrying') \
+            "WITH due AS (\
+                 SELECT e.id, e.next_attempt_at, s.owner_principal_id AS owner, h.webhooks \
+                 FROM executions e JOIN schedules s ON s.id = e.schedule_id \
+                 CROSS JOIN LATERAL (SELECT {HAS_WEBHOOKS} AS webhooks) h \
+                 WHERE {CLAIMABLE} AND {OWNER_IS_LIVE} AND {HAS_ROOM} \
                    AND e.next_attempt_at <= COALESCE($1, statement_timestamp()) \
                    AND (e.lease_expires_at IS NULL OR e.lease_expires_at <= COALESCE($1, statement_timestamp())) \
-                   AND s.deleted_at IS NULL \
-                   AND (s.purge_after IS NULL OR s.purge_after > COALESCE($1, statement_timestamp())) \
-                   AND {OWNER_IS_LIVE} \
                  ORDER BY e.next_attempt_at, e.id \
                  FOR UPDATE OF e SKIP LOCKED \
-                 LIMIT $2\
+                 LIMIT $2 + $3\
+             ), shared AS (\
+                 SELECT due.*, row_number() OVER (PARTITION BY webhooks, owner ORDER BY next_attempt_at, id) \
+                     + (SELECT count(*) FROM unnest($5::uuid[]) b(owner) WHERE b.owner = due.owner) AS place \
+                 FROM due\
+             ), chosen AS (\
+                 SELECT id, owner, webhooks, \
+                     row_number() OVER (PARTITION BY webhooks ORDER BY next_attempt_at, id) AS place \
+                 FROM shared WHERE NOT webhooks OR place <= $4\
              ) \
              UPDATE executions e SET \
                  status = CASE WHEN e.attempt_count = 0 THEN 'pending' ELSE 'retrying' END, \
                  ting_status = CASE WHEN e.ting_status = 'untracked' THEN 'pending' ELSE e.ting_status END, \
                  webhook_status = CASE WHEN e.webhook_status = 'untracked' THEN 'pending' ELSE e.webhook_status END, \
                  attempt_count = e.attempt_count + 1, \
-                 attempted_at = COALESCE($1, statement_timestamp()), lease_owner = $3, \
-                 lease_expires_at = COALESCE($1, statement_timestamp()) + $4 * interval '1 millisecond' \
-             FROM candidates c WHERE e.id = c.id \
-             RETURNING {EXECUTION_COLUMNS}"
+                 attempted_at = COALESCE($1, statement_timestamp()), lease_owner = $6, \
+                 lease_expires_at = COALESCE($1, statement_timestamp()) + $7 * interval '1 millisecond' \
+             FROM chosen c \
+             WHERE e.id = c.id AND c.place <= CASE WHEN c.webhooks THEN $3 ELSE $2 END \
+             RETURNING {EXECUTION_COLUMNS}, c.owner AS owner_key, c.webhooks"
         );
-        let rows = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
+        sqlx::query_as::<_, Claim>(AssertSqlSafe(sql))
             .bind(now.into())
-            .bind(i64::from(limit))
+            .bind(i64::from(room.quick))
+            .bind(i64::from(room.webhooks))
+            .bind(i64::from(room.each_owner))
+            .bind(&room.busy)
             .bind(worker_id)
-            .bind(lease)
-            .fetch_all(&mut *transaction)
-            .await?;
-        transaction.commit().await?;
-        Ok(rows)
+            .bind(milliseconds(lease_duration)?)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(RepositoryError::from)
+    }
+
+    /// Checks claims right before their reminders are sent together and, in the same statement,
+    /// makes them last one full lease from now. Returns the ones that may still be sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error for an invalid worker id or a database error.
+    pub async fn renew_delivery_leases(
+        &self,
+        execution_ids: &[Uuid],
+        worker_id: &str,
+        lease_duration: Duration,
+    ) -> Result<Vec<Uuid>, RepositoryError> {
+        validate_worker_id(worker_id)?;
+        if execution_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "UPDATE executions e SET \
+                 lease_expires_at = statement_timestamp() + $4 * interval '1 millisecond' \
+             FROM schedules s \
+             WHERE e.id = ANY($2) AND s.id = e.schedule_id AND {CLAIMABLE} AND {OWNER_IS_LIVE} \
+               AND e.lease_owner = $3 AND e.lease_expires_at > statement_timestamp() \
+             RETURNING e.id"
+        );
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(None::<DateTime<Utc>>)
+            .bind(execution_ids)
+            .bind(worker_id)
+            .bind(milliseconds(lease_duration)?)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(RepositoryError::from)
     }
 
     /// Checks a claim right before one single send and, in the same statement, makes it last
@@ -328,21 +482,26 @@ impl PostgresRepository {
         Ok(())
     }
 
-    /// Saves Ting's answer the moment it is known, also without asking who has the claim.
+    /// Saves Ting's answers the moment they are known, also without asking who has the claim.
     ///
     /// # Errors
     ///
     /// Returns a database error.
-    pub async fn record_ting_answer(
+    pub async fn record_ting_answers(
         &self,
-        execution_id: Uuid,
-        status: &str,
+        answers: &[(Uuid, &str)],
     ) -> Result<(), RepositoryError> {
+        if answers.is_empty() {
+            return Ok(());
+        }
+        let (ids, statuses): (Vec<Uuid>, Vec<&str>) = answers.iter().copied().unzip();
         sqlx::query(
-            "UPDATE executions SET ting_status = $2 WHERE id = $1 AND ting_status = 'pending'",
+            "UPDATE executions e SET ting_status = a.status \
+             FROM unnest($1::uuid[], $2::text[]) AS a(id, status) \
+             WHERE e.id = a.id AND e.ting_status = 'pending'",
         )
-        .bind(execution_id)
-        .bind(status)
+        .bind(ids)
+        .bind(statuses)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -378,227 +537,107 @@ impl PostgresRepository {
         Ok(result.rows_affected() == 1)
     }
 
-    /// The owner storage key of the schedule behind an execution.
+    /// Ends rounds of tries: saves what both channels answered, and whether the occurrence is done,
+    /// tried again or given up. Returns the ones that were still this worker's; nothing is
+    /// changed about the others.
     ///
     /// # Errors
     ///
-    /// Returns not found for an unknown execution or a database error.
-    pub async fn execution_owner_key(&self, execution_id: Uuid) -> Result<Uuid, RepositoryError> {
-        sqlx::query_scalar(
-            "SELECT s.owner_principal_id FROM executions e \
-             JOIN schedules s ON s.id = e.schedule_id WHERE e.id = $1",
-        )
-        .bind(execution_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .ok_or(RepositoryError::NotFound)
-    }
-
-    /// Save both channel outcomes before scheduling another attempt. The execution's lease
-    /// fences stale workers, and each receiver also gets a stable occurrence key.
-    pub(crate) async fn record_channels(
+    /// Returns invalid input for an unbounded reason or a zero wait, or a database error.
+    pub async fn settle_deliveries(
         &self,
-        execution_id: Uuid,
-        worker: &str,
-        ting: &str,
-        hooks: &str,
+        worker_id: &str,
         now: impl Into<Option<DateTime<Utc>>>,
-    ) -> Result<(), RepositoryError> {
-        let result = sqlx::query("UPDATE executions SET ting_status=$3, webhook_status=$4 WHERE id=$1 AND lease_owner=$2 AND lease_expires_at>COALESCE($5, statement_timestamp()) AND status IN ('pending','retrying')")
-            .bind(execution_id).bind(worker).bind(ting).bind(hooks).bind(now.into()).execute(&self.pool).await?;
-        if result.rows_affected() != 1 {
-            return Err(RepositoryError::LeaseLost);
+        settled: &[Settled],
+    ) -> Result<Vec<Uuid>, RepositoryError> {
+        validate_worker_id(worker_id)?;
+        if settled.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(())
-    }
-
-    /// Marks a leased execution delivered after a validated `2xx`. The historical
-    /// `hook_event_id` column stores the receipt.
-    ///
-    /// # Errors
-    ///
-    /// Returns lease lost when this worker no longer owns a live claim, or a
-    /// database error.
-    pub async fn mark_delivery_succeeded(
-        &self,
-        execution_id: Uuid,
-        worker_id: &str,
-        hook_event_id: Option<Uuid>,
-        accepted_at: impl Into<Option<DateTime<Utc>>>,
-    ) -> Result<ExecutionRow, RepositoryError> {
-        validate_worker_id(worker_id)?;
-        let accepted_at = accepted_at.into();
-        let mut transaction = self.pool.begin().await?;
-        lock_live_delivery_schedule(&mut transaction, execution_id, accepted_at).await?;
+        let mut statuses = Vec::with_capacity(settled.len());
+        let mut receipts = Vec::with_capacity(settled.len());
+        let mut waits = Vec::with_capacity(settled.len());
+        let mut reasons = Vec::with_capacity(settled.len());
+        for one in settled {
+            let (status, receipt, wait, reason) = match &one.outcome {
+                Outcome::Delivered(by_webhook) => (
+                    "delivered",
+                    by_webhook.then_some(one.execution_id),
+                    None,
+                    None,
+                ),
+                Outcome::Again(wait, reason) => {
+                    ("retrying", None, Some(milliseconds(*wait)?), Some(reason))
+                }
+                Outcome::Failed(reason) => ("failed", None, None, Some(reason)),
+            };
+            if let Some(reason) = reason {
+                validate_failure_reason(reason)?;
+            }
+            statuses.push(status);
+            receipts.push(receipt);
+            waits.push(wait);
+            reasons.push(reason);
+        }
         let sql = format!(
             "UPDATE executions e SET \
-                 status = 'delivered', delivered_at = COALESCE($1, statement_timestamp()), hook_event_id = $2, \
-                 next_attempt_at = NULL, failure_reason = NULL, \
+                 ting_status = o.ting, webhook_status = o.webhooks, status = o.status, \
+                 delivered_at = CASE WHEN o.status = 'delivered' \
+                     THEN COALESCE($1, statement_timestamp()) END, \
+                 hook_event_id = o.receipt, failure_reason = o.reason, \
+                 next_attempt_at = COALESCE($1, statement_timestamp()) + o.wait * interval '1 millisecond', \
                  lease_owner = NULL, lease_expires_at = NULL \
-             WHERE e.id = $3 AND e.status IN ('pending', 'retrying') \
-               AND e.lease_owner = $4 AND e.lease_expires_at > COALESCE($1, statement_timestamp()) \
-               AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = e.schedule_id \
-                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > COALESCE($1, statement_timestamp()))) \
-             RETURNING {EXECUTION_COLUMNS}"
+             FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::uuid[], $8::bigint[], $9::text[]) \
+                 AS o(id, ting, webhooks, status, receipt, wait, reason), schedules s \
+             WHERE e.id = o.id AND s.id = e.schedule_id AND {CLAIMABLE} AND {OWNER_IS_LIVE} \
+               AND e.lease_owner = $2 AND e.lease_expires_at > COALESCE($1, statement_timestamp()) \
+             RETURNING e.id"
         );
-        let execution = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
-            .bind(accepted_at)
-            .bind(hook_event_id)
-            .bind(execution_id)
+        let each =
+            |field: fn(&Settled) -> &'static str| settled.iter().map(field).collect::<Vec<_>>();
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(now.into())
             .bind(worker_id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(RepositoryError::LeaseLost)?;
-        transaction.commit().await?;
-        Ok(execution)
-    }
-
-    /// Releases a live delivery lease into the retry queue.
-    ///
-    /// # Errors
-    ///
-    /// Returns invalid input for an unbounded reason or a zero wait,
-    /// lease lost for a stale owner, or a database error.
-    pub async fn mark_delivery_retrying(
-        &self,
-        execution_id: Uuid,
-        worker_id: &str,
-        failed_at: impl Into<Option<DateTime<Utc>>>,
-        retry_after: Duration,
-        failure_reason: &str,
-    ) -> Result<ExecutionRow, RepositoryError> {
-        validate_worker_id(worker_id)?;
-        validate_failure_reason(failure_reason)?;
-        let retry_after = milliseconds(retry_after)?;
-        let failed_at = failed_at.into();
-        let mut transaction = self.pool.begin().await?;
-        lock_live_delivery_schedule(&mut transaction, execution_id, failed_at).await?;
-        let sql = format!(
-            "UPDATE executions e SET \
-                 status = 'retrying', failure_reason = $2, \
-                 next_attempt_at = COALESCE($5, statement_timestamp()) + $1 * interval '1 millisecond', \
-                 lease_owner = NULL, lease_expires_at = NULL \
-             WHERE e.id = $3 AND e.status IN ('pending', 'retrying') \
-               AND e.lease_owner = $4 AND e.lease_expires_at > COALESCE($5, statement_timestamp()) \
-               AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = e.schedule_id \
-                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > COALESCE($5, statement_timestamp()))) \
-             RETURNING {EXECUTION_COLUMNS}"
-        );
-        let execution = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
-            .bind(retry_after)
-            .bind(failure_reason)
-            .bind(execution_id)
-            .bind(worker_id)
-            .bind(failed_at)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(RepositoryError::LeaseLost)?;
-        transaction.commit().await?;
-        Ok(execution)
-    }
-
-    /// Marks a live delivery lease terminally failed.
-    ///
-    /// # Errors
-    ///
-    /// Returns invalid input for an unbounded reason, lease lost for a stale
-    /// owner, or a database error.
-    pub async fn mark_delivery_failed(
-        &self,
-        execution_id: Uuid,
-        worker_id: &str,
-        failed_at: impl Into<Option<DateTime<Utc>>>,
-        failure_reason: &str,
-    ) -> Result<ExecutionRow, RepositoryError> {
-        validate_worker_id(worker_id)?;
-        validate_failure_reason(failure_reason)?;
-        let failed_at = failed_at.into();
-        let mut transaction = self.pool.begin().await?;
-        lock_live_delivery_schedule(&mut transaction, execution_id, failed_at).await?;
-        let sql = format!(
-            "UPDATE executions e SET \
-                 status = 'failed', next_attempt_at = NULL, failure_reason = $1, \
-                 lease_owner = NULL, lease_expires_at = NULL \
-             WHERE e.id = $2 AND e.status IN ('pending', 'retrying') \
-               AND e.lease_owner = $3 AND e.lease_expires_at > COALESCE($4, statement_timestamp()) \
-               AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = e.schedule_id \
-                   AND s.deleted_at IS NULL AND (s.purge_after IS NULL OR s.purge_after > COALESCE($4, statement_timestamp()))) \
-             RETURNING {EXECUTION_COLUMNS}"
-        );
-        let execution = sqlx::query_as::<_, ExecutionRow>(AssertSqlSafe(sql))
-            .bind(failure_reason)
-            .bind(execution_id)
-            .bind(worker_id)
-            .bind(failed_at)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(RepositoryError::LeaseLost)?;
-        transaction.commit().await?;
-        Ok(execution)
+            .bind(
+                settled
+                    .iter()
+                    .map(|one| one.execution_id)
+                    .collect::<Vec<_>>(),
+            )
+            .bind(each(|one| one.ting))
+            .bind(each(|one| one.webhooks))
+            .bind(statuses)
+            .bind(receipts)
+            .bind(waits)
+            .bind(reasons)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(RepositoryError::from)
     }
 }
 
-fn materialization_generation(
+fn validate_materialization(
     schedule: &ScheduleRow,
     worker_now: DateTime<Utc>,
     next_run_at: Option<DateTime<Utc>>,
-) -> Result<MaterializationGeneration, RepositoryError> {
+) -> Result<(), RepositoryError> {
     if schedule.status != "active" || schedule.deleted_at.is_some() {
         return Err(RepositoryError::InvalidState);
     }
-    let scheduled_for = schedule.next_run_at.ok_or(RepositoryError::InvalidState)?;
-    if scheduled_for > worker_now {
+    if schedule.next_run_at.ok_or(RepositoryError::InvalidState)? > worker_now {
         return Err(RepositoryError::InvalidInput(
             "a future schedule cannot be materialized",
         ));
     }
-    let schedule_kind = match schedule.schedule_kind.as_str() {
-        "recurring" => {
-            if next_run_at.is_some_and(|next| next <= worker_now) {
-                return Err(RepositoryError::InvalidInput(
-                    "the next recurring occurrence must be after worker time",
-                ));
-            }
-            "recurring"
-        }
-        "one_time" if next_run_at.is_none() => "one_time",
-        "one_time" => {
-            return Err(RepositoryError::InvalidInput(
-                "a one-time materialization must clear next_run_at",
-            ));
-        }
-        _ => return Err(RepositoryError::InvalidState),
-    };
-    let schedule_version = schedule
-        .version
-        .checked_add(1)
-        .ok_or(RepositoryError::InvalidState)?;
-    Ok(MaterializationGeneration {
-        scheduled_for,
-        schedule_version,
-        schedule_kind,
-    })
-}
-
-async fn lock_live_delivery_schedule(
-    transaction: &mut Transaction<'_, Postgres>,
-    execution_id: Uuid,
-    now: Option<DateTime<Utc>>,
-) -> Result<(), RepositoryError> {
-    let sql = format!(
-        "SELECT s.id FROM schedules s JOIN executions e ON e.schedule_id = s.id \
-         WHERE e.id = $1 AND s.deleted_at IS NULL \
-           AND (s.purge_after IS NULL OR s.purge_after > COALESCE($2, statement_timestamp())) \
-           AND {OWNER_IS_LIVE} \
-         FOR UPDATE OF s"
-    );
-    let schedule_id = sqlx::query_scalar::<_, Uuid>(AssertSqlSafe(sql))
-        .bind(execution_id)
-        .bind(now)
-        .fetch_optional(&mut **transaction)
-        .await?;
-    if schedule_id.is_none() {
-        return Err(RepositoryError::LeaseLost);
+    match schedule.schedule_kind.as_str() {
+        "recurring" if next_run_at.is_none_or(|next| next > worker_now) => Ok(()),
+        "recurring" => Err(RepositoryError::InvalidInput(
+            "the next recurring occurrence must be after worker time",
+        )),
+        "one_time" if next_run_at.is_none() => Ok(()),
+        "one_time" => Err(RepositoryError::InvalidInput(
+            "a one-time materialization must clear next_run_at",
+        )),
+        _ => Err(RepositoryError::InvalidState),
     }
-    Ok(())
 }

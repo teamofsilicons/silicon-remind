@@ -26,6 +26,19 @@ use crate::{
     error::AppError,
 };
 
+/// One owner record needed for reminder delivery, read from the global accounts store.
+#[derive(Clone, Debug)]
+pub struct DeliveryOwner {
+    /// Silicon Accounts uuid.
+    pub uuid: String,
+    /// Current public id (may be empty).
+    pub id: String,
+    /// Account lifecycle status (`active`, `access_removed`, or `deleted`).
+    pub status: String,
+    /// Whether this account has already registered Remind notifications at Ting.
+    pub ting_registered: bool,
+}
+
 /// Account and storage-key persistence plus actor resolution.
 #[derive(Clone, Debug)]
 pub struct IdentityStore {
@@ -669,6 +682,43 @@ impl IdentityStore {
                         uuid,
                         id,
                         kind: kind.as_deref().and_then(ActorKind::parse),
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// Looks up the delivery fields for a batch of storage keys in one query.
+    /// Unknown keys are absent from the returned map.
+    ///
+    /// # Errors
+    ///
+    /// Returns database errors.
+    pub async fn owners_for_delivery(
+        &self,
+        keys: &[Uuid],
+    ) -> Result<HashMap<Uuid, DeliveryOwner>, AppError> {
+        if keys.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as(
+            "SELECT k.storage_id, a.uuid, a.public_id, a.status, a.ting_registered_at IS NOT NULL \
+             FROM account_keys k JOIN accounts a ON a.uuid = k.account_uuid \
+             WHERE k.storage_id = ANY($1)",
+        )
+        .bind(keys)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, uuid, id, status, ting_registered)| {
+                (
+                    key,
+                    DeliveryOwner {
+                        uuid,
+                        id,
+                        status,
+                        ting_registered,
                     },
                 )
             })

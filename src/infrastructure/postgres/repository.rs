@@ -25,7 +25,7 @@ mod lifecycle;
 mod retention;
 mod schedules;
 
-pub use delivery::{RenewedLease, WebhookAnswer};
+pub use delivery::{Claim, NextDue, Outcome, RenewedLease, Room, Settled, WebhookAnswer};
 pub(crate) use lifecycle::{
     OwnerCleanup, cleanup_owner_data, insert_internal_event_receipt, mark_internal_event_processed,
     validate_internal_event,
@@ -53,12 +53,6 @@ const EXECUTION_COLUMNS: &str = "\
     e.status, e.ting_status, e.webhook_status, e.attempt_count, e.next_attempt_at, e.attempted_at, \
     e.delivered_at, e.hook_event_id, e.failure_reason, e.lease_owner, \
     e.lease_expires_at, e.created_at, e.updated_at";
-
-const EXECUTION_RETURNING_COLUMNS: &str = "\
-    id, schedule_id, org_id, silicon_id, schedule_version, schedule_kind, \
-    scheduled_for, reminder_text AS text, timezone, status, ting_status, webhook_status, attempt_count, \
-    next_attempt_at, attempted_at, delivered_at, hook_event_id, \
-    failure_reason, lease_owner, lease_expires_at, created_at, updated_at";
 
 const DESTINATION_COLUMNS: &str = "\
     d.id, d.org_id, d.owner_principal_id, d.silicon_id, d.endpoint_url_ciphertext, \

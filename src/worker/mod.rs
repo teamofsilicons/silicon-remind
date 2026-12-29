@@ -4,10 +4,22 @@
 //! and bug reports are claimed row by row, and the clean-up sweeps lock what they remove. Time
 //! comes from the database, so workers whose clocks differ still agree.
 
-use std::{future::IntoFuture as _, time::Duration};
+use std::{
+    future::IntoFuture as _,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use anyhow::Context as _;
-use tokio::time::{Instant, MissedTickBehavior};
+use sqlx::postgres::PgListener;
+use tokio::{
+    sync::Notify,
+    task::JoinSet,
+    time::{Instant, MissedTickBehavior},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -17,12 +29,16 @@ use crate::{
         crypto::SecretCipherKeyring,
         identity::IdentityStore,
         limits::SharedLimits,
-        postgres::{self, PostgresRepository},
+        postgres::{self, Claim, PostgresRepository, Room},
         webhook::WebhookClient,
     },
     metrics::Metrics,
     shutdown::Stopping,
 };
+
+const WAKE_CHANNEL: &str = "remind_due";
+const SAFETY_SLEEP: Duration = Duration::from_secs(60);
+const ERROR_WAIT: Duration = Duration::from_secs(1);
 
 pub mod delivery;
 mod health;
@@ -252,18 +268,475 @@ fn every(period: Duration, first: Instant) -> tokio::time::Interval {
     interval
 }
 
-/// Reminders of real accounts. A running round always finishes: a send is never cut off.
+/// Coalesced database wake signals from `LISTEN remind_due`.
+#[derive(Default)]
+struct WakeChannel {
+    state: Mutex<WakeState>,
+    connected: AtomicBool,
+    notify: Notify,
+}
+
+#[derive(Clone, Copy, Default)]
+struct WakeState {
+    earliest_epoch: Option<f64>,
+    check_now: bool,
+}
+
+impl WakeChannel {
+    fn set_connected(&self, connected: bool) {
+        self.connected.store(connected, Ordering::Relaxed);
+    }
+
+    fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
+    fn note_epoch(&self, epoch: Option<f64>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match epoch {
+            Some(epoch) if epoch.is_finite() => {
+                state.earliest_epoch = Some(match state.earliest_epoch {
+                    Some(current) => current.min(epoch),
+                    None => epoch,
+                });
+            }
+            _ => state.check_now = true,
+        }
+        drop(state);
+        self.notify.notify_one();
+    }
+
+    fn trigger_check_now(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.check_now = true;
+        drop(state);
+        self.notify.notify_one();
+    }
+
+    fn take(&self) -> WakeState {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *state)
+    }
+}
+
+/// Dedicated cancel-safe task that holds `LISTEN remind_due` and reconnects on any break.
+async fn watch_notifications(pool: sqlx::PgPool, stopping: Stopping, wake: Arc<WakeChannel>) {
+    while !stopping.is_stopping() {
+        let listener = match PgListener::connect_with(&pool).await {
+            Ok(mut listener) => match listener.listen(WAKE_CHANNEL).await {
+                Ok(()) => listener,
+                Err(error) => {
+                    tracing::warn!(%error, "could not listen for database wake notifications");
+                    wake.set_connected(false);
+                    sleep_or_stop(ERROR_WAIT, &stopping).await;
+                    continue;
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, "could not open database wake listener");
+                wake.set_connected(false);
+                sleep_or_stop(ERROR_WAIT, &stopping).await;
+                continue;
+            }
+        };
+        wake.set_connected(true);
+        wake.trigger_check_now();
+        run_listener(listener, &stopping, &wake).await;
+        wake.set_connected(false);
+        if !stopping.is_stopping() {
+            sleep_or_stop(ERROR_WAIT, &stopping).await;
+        }
+    }
+}
+
+async fn run_listener(mut listener: PgListener, stopping: &Stopping, wake: &WakeChannel) {
+    loop {
+        tokio::select! {
+            biased;
+            () = stopping.wait() => return,
+            received = listener.try_recv() => match received {
+                Ok(Some(notification)) => {
+                    wake.note_epoch(notification.payload().parse::<f64>().ok());
+                }
+                Ok(None) => {
+                    // PgListener reconnected after a drop; re-check for anything missed.
+                    wake.trigger_check_now();
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "database wake listener stopped; reconnecting");
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn sleep_or_stop(duration: Duration, stopping: &Stopping) {
+    tokio::select! {
+        biased;
+        () = stopping.wait() => {}
+        () = tokio::time::sleep(duration) => {}
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WakeReason {
+    Schedule,
+    Delivery,
+    Both,
+    Safety,
+}
+
+/// Reminders of real accounts. Sleeps until the next due schedule or delivery, wakes immediately
+/// on `NOTIFY remind_due` or whenever a running delivery frees a slot, and drains in-flight
+/// deliveries before stopping.
+#[allow(
+    clippy::too_many_lines,
+    reason = "The scheduler/delivery sleep-and-refill state machine lives in one place"
+)]
 async fn deliver_reminders(runtime: &WorkerRuntime) {
-    let mut interval = every(runtime.poll_interval, Instant::now());
-    while next_round(&mut interval, &runtime.stopping).await {
-        run_work_cycle(
-            &runtime.repository,
-            &runtime.delivery,
-            runtime.batch_size,
+    let wake = Arc::new(WakeChannel::default());
+    let watcher = tokio::spawn(watch_notifications(
+        runtime.repository.pool().clone(),
+        runtime.stopping.clone(),
+        Arc::clone(&wake),
+    ));
+
+    let webhook_capacity = runtime.delivery.max_concurrency();
+    let each_owner = runtime.delivery.each_owner();
+    let mut tasks: JoinSet<delivery::Finished> = JoinSet::new();
+    let mut quick_running: u32 = 0;
+    let mut busy_owners: Vec<Uuid> = Vec::new();
+    let mut try_schedules = false;
+    let mut try_deliveries = false;
+
+    while !runtime.stopping.is_stopping() {
+        let mut db_error = false;
+        while !runtime.stopping.is_stopping() && (try_schedules || try_deliveries) {
+            drain_finished(
+                &mut tasks,
+                &mut quick_running,
+                &mut busy_owners,
+                &runtime.metrics,
+            );
+            let mut did_work = false;
+            if try_schedules {
+                match materialize_once(runtime).await {
+                    Ok((inserted, locked)) => {
+                        if locked > 0 {
+                            did_work = true;
+                        }
+                        if inserted > 0 {
+                            try_deliveries = true;
+                        }
+                        if locked < runtime.batch_size {
+                            try_schedules = false;
+                        }
+                    }
+                    Err(error) => {
+                        runtime.metrics.worker_errors.inc();
+                        tracing::error!(error = %error, "schedule materialization failed");
+                        db_error = true;
+                        break;
+                    }
+                }
+            }
+            if try_deliveries {
+                let room = current_room(quick_running, &busy_owners, webhook_capacity, each_owner);
+                if room.quick > 0 || room.webhooks > 0 {
+                    match runtime.delivery.claim(&room).await {
+                        Ok(claims) if !claims.is_empty() => {
+                            did_work = true;
+                            spawn_claims(
+                                &runtime.delivery,
+                                claims,
+                                &mut tasks,
+                                &mut quick_running,
+                                &mut busy_owners,
+                            );
+                        }
+                        Ok(_) => try_deliveries = false,
+                        Err(error) => {
+                            runtime.metrics.worker_errors.inc();
+                            tracing::error!(error = %error, "claiming deliveries failed");
+                            db_error = true;
+                            break;
+                        }
+                    }
+                } else {
+                    try_deliveries = false;
+                }
+            }
+            if !did_work {
+                break;
+            }
+        }
+        if runtime.stopping.is_stopping() {
+            break;
+        }
+        drain_finished(
+            &mut tasks,
+            &mut quick_running,
+            &mut busy_owners,
             &runtime.metrics,
-            &runtime.left_out,
-        )
-        .await;
+        );
+
+        if db_error {
+            wait_after_error(
+                &mut tasks,
+                &mut quick_running,
+                &mut busy_owners,
+                &runtime.metrics,
+                &runtime.stopping,
+            )
+            .await;
+            try_schedules = true;
+            try_deliveries = true;
+            continue;
+        }
+
+        // Clear notifications seen before `next_due` so only newer ones wake us.
+        let _ = wake.take();
+        let room = current_room(quick_running, &busy_owners, webhook_capacity, each_owner);
+        let next = match runtime
+            .repository
+            .next_due(&runtime.left_out.now(), &room)
+            .await
+        {
+            Ok(next) => next,
+            Err(error) => {
+                runtime.metrics.worker_errors.inc();
+                tracing::error!(error = %error, "checking next due reminder failed");
+                wait_after_error(
+                    &mut tasks,
+                    &mut quick_running,
+                    &mut busy_owners,
+                    &runtime.metrics,
+                    &runtime.stopping,
+                )
+                .await;
+                try_schedules = true;
+                try_deliveries = true;
+                continue;
+            }
+        };
+
+        let schedule_now = next.schedule == Some(Duration::ZERO);
+        let delivery_now = next.delivery == Some(Duration::ZERO);
+        if schedule_now || delivery_now {
+            try_schedules = schedule_now;
+            try_deliveries = delivery_now;
+            continue;
+        }
+
+        let max_wait = if wake.is_connected() {
+            SAFETY_SLEEP
+        } else {
+            ERROR_WAIT
+        };
+        let (wait, mut wake_reason) = choose_wait(next.schedule, next.delivery, max_wait);
+        let anchor = Instant::now();
+        let mut deadline = anchor + wait;
+        let mut wake_db_epoch = next.now_epoch + wait.as_secs_f64();
+
+        loop {
+            let signal = wake.take();
+            if signal.check_now {
+                try_schedules = true;
+                try_deliveries = true;
+                break;
+            }
+            if let Some(due_epoch) = signal.earliest_epoch {
+                let now_est = next.now_epoch + anchor.elapsed().as_secs_f64();
+                if due_epoch <= now_est {
+                    try_schedules = true;
+                    try_deliveries = true;
+                    break;
+                }
+                if due_epoch < wake_db_epoch {
+                    let remaining =
+                        Duration::try_from_secs_f64(due_epoch - now_est).unwrap_or(Duration::ZERO);
+                    deadline = Instant::now() + remaining;
+                    wake_db_epoch = due_epoch;
+                    wake_reason = WakeReason::Both;
+                }
+            }
+
+            let sleep = tokio::time::sleep_until(deadline);
+            tokio::pin!(sleep);
+            tokio::select! {
+                biased;
+                () = runtime.stopping.wait() => break,
+                Some(done) = tasks.join_next(), if !tasks.is_empty() => {
+                    reap_done(done, &mut quick_running, &mut busy_owners, &runtime.metrics);
+                    drain_finished(&mut tasks, &mut quick_running, &mut busy_owners, &runtime.metrics);
+                    try_deliveries = true;
+                    break;
+                }
+                () = &mut sleep => {
+                    match wake_reason {
+                        WakeReason::Schedule => try_schedules = true,
+                        WakeReason::Delivery => try_deliveries = true,
+                        WakeReason::Both | WakeReason::Safety => {
+                            try_schedules = true;
+                            try_deliveries = true;
+                        }
+                    }
+                    break;
+                }
+                () = wake.notify.notified() => {}
+            }
+        }
+    }
+
+    // Drain every in-flight delivery so sends finish and unsent work is released back cleanly.
+    while let Some(done) = tasks.join_next().await {
+        reap_done(done, &mut quick_running, &mut busy_owners, &runtime.metrics);
+    }
+    let _ = watcher.await;
+}
+
+fn current_room(
+    quick_running: u32,
+    busy_owners: &[Uuid],
+    webhook_capacity: u32,
+    each_owner: u32,
+) -> Room {
+    let quick = delivery::QUICK_CAPACITY
+        .saturating_sub(quick_running)
+        .min(delivery::QUICK_CLAIM_MAX);
+    let webhooks_running = u32::try_from(busy_owners.len()).unwrap_or(u32::MAX);
+    let webhooks = webhook_capacity.saturating_sub(webhooks_running);
+    Room {
+        quick,
+        webhooks,
+        each_owner,
+        busy: busy_owners.to_vec(),
+    }
+}
+
+fn choose_wait(
+    schedule: Option<Duration>,
+    delivery: Option<Duration>,
+    max_wait: Duration,
+) -> (Duration, WakeReason) {
+    match (schedule, delivery) {
+        (Some(s), Some(d)) if s < max_wait && d < max_wait => match s.cmp(&d) {
+            std::cmp::Ordering::Less => (s, WakeReason::Schedule),
+            std::cmp::Ordering::Greater => (d, WakeReason::Delivery),
+            std::cmp::Ordering::Equal => (s, WakeReason::Both),
+        },
+        (Some(s), _) if s < max_wait => (s, WakeReason::Schedule),
+        (_, Some(d)) if d < max_wait => (d, WakeReason::Delivery),
+        _ => (max_wait, WakeReason::Safety),
+    }
+}
+
+async fn materialize_once(runtime: &WorkerRuntime) -> anyhow::Result<(u64, u32)> {
+    let now = runtime.repository.now().await?;
+    let (inserted, locked) = scheduler::materialize_batch(
+        &runtime.repository,
+        now,
+        runtime.batch_size,
+        &runtime.metrics,
+        &runtime.left_out,
+    )
+    .await?;
+    if inserted > 0 {
+        tracing::debug!(count = inserted, "materialized due reminder executions");
+    }
+    Ok((inserted, locked))
+}
+
+fn spawn_claims(
+    delivery: &delivery::DeliveryProcessor,
+    claims: Vec<Claim>,
+    tasks: &mut JoinSet<delivery::Finished>,
+    quick_running: &mut u32,
+    busy_owners: &mut Vec<Uuid>,
+) {
+    let mut quick = Vec::new();
+    for claim in claims {
+        if claim.webhooks {
+            let owner_key = claim.owner_key;
+            busy_owners.push(owner_key);
+            let processor = delivery.clone();
+            tasks.spawn(async move {
+                let error = processor.deliver_with_webhooks(claim).await.err();
+                delivery::Finished::Webhook { owner_key, error }
+            });
+        } else {
+            quick.push(claim);
+        }
+    }
+    if !quick.is_empty() {
+        let count = u32::try_from(quick.len()).unwrap_or(u32::MAX);
+        *quick_running = quick_running.saturating_add(count);
+        let processor = delivery.clone();
+        tasks.spawn(async move {
+            let error = processor.deliver_quick_batch(quick).await.err();
+            delivery::Finished::Quick { count, error }
+        });
+    }
+}
+
+fn drain_finished(
+    tasks: &mut JoinSet<delivery::Finished>,
+    quick_running: &mut u32,
+    busy_owners: &mut Vec<Uuid>,
+    metrics: &Metrics,
+) {
+    while let Some(done) = tasks.try_join_next() {
+        reap_done(done, quick_running, busy_owners, metrics);
+    }
+}
+
+fn reap_done(
+    done: Result<delivery::Finished, tokio::task::JoinError>,
+    quick_running: &mut u32,
+    busy_owners: &mut Vec<Uuid>,
+    metrics: &Metrics,
+) {
+    match done {
+        Ok(delivery::Finished::Quick { count, error }) => {
+            *quick_running = quick_running.saturating_sub(count);
+            if let Some(error) = error {
+                metrics.worker_errors.inc();
+                tracing::error!(error = %error, "Ting delivery batch failed");
+            }
+        }
+        Ok(delivery::Finished::Webhook { owner_key, error }) => {
+            if let Some(index) = busy_owners.iter().position(|id| *id == owner_key) {
+                busy_owners.swap_remove(index);
+            }
+            if let Some(error) = error {
+                metrics.worker_errors.inc();
+                tracing::error!(error = %error, "webhook delivery task failed");
+            }
+        }
+        Err(error) => {
+            metrics.worker_errors.inc();
+            tracing::error!(error = %error, "delivery worker task panicked");
+        }
+    }
+}
+
+async fn wait_after_error(
+    tasks: &mut JoinSet<delivery::Finished>,
+    quick_running: &mut u32,
+    busy_owners: &mut Vec<Uuid>,
+    metrics: &Metrics,
+    stopping: &Stopping,
+) {
+    let sleep = tokio::time::sleep(ERROR_WAIT);
+    tokio::pin!(sleep);
+    tokio::select! {
+        biased;
+        () = stopping.wait() => {}
+        Some(done) = tasks.join_next(), if !tasks.is_empty() => {
+            reap_done(done, quick_running, busy_owners, metrics);
+        }
+        () = &mut sleep => {}
     }
 }
 
@@ -328,6 +801,27 @@ async fn sweep_expired(runtime: &WorkerRuntime) {
 
 async fn sweep_expired_once(runtime: &WorkerRuntime) {
     sweep_test_environments(runtime).await;
+    if let Ok(now) = runtime.repository.now().await {
+        match runtime
+            .repository
+            .cleanup_revoked_resources(now, runtime.batch_size)
+            .await
+        {
+            Ok(result) if result != postgres::RevokedResourceCleanup::default() => {
+                tracing::info!(
+                    schedules_deleted = result.schedules_deleted,
+                    executions_failed = result.executions_failed,
+                    destinations_disabled = result.destinations_disabled,
+                    "cleaned resources revoked before the move to Silicon Accounts"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                runtime.metrics.worker_errors.inc();
+                tracing::error!(error = %error, "revoked-resource cleanup failed");
+            }
+        }
+    }
     if let Err(error) = crate::api::contracts::sweep(runtime.repository.pool()).await {
         tracing::error!(error = %error, "contract lifecycle sweep failed");
     }
@@ -378,21 +872,6 @@ async fn run_work_cycle(
             return;
         }
     };
-    match repository.cleanup_revoked_resources(now, batch_size).await {
-        Ok(result) if result != postgres::RevokedResourceCleanup::default() => {
-            tracing::info!(
-                schedules_deleted = result.schedules_deleted,
-                executions_failed = result.executions_failed,
-                destinations_disabled = result.destinations_disabled,
-                "cleaned resources revoked before the move to Silicon Accounts"
-            );
-        }
-        Ok(_) => {}
-        Err(error) => {
-            metrics.worker_errors.inc();
-            tracing::error!(error = %error, "revoked-resource cleanup failed");
-        }
-    }
 
     match scheduler::materialize_due(repository, now, batch_size, metrics, left_out).await {
         Ok(count) if count > 0 => {

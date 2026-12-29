@@ -2,17 +2,24 @@
 //!
 //! Several workers run side by side, so a reminder must not depend on this one finishing:
 //!
-//! - Right before each single send the database is asked whether the claim is still this
-//!   worker's. The same statement makes the claim last one full lease longer, so any number of
-//!   slow webhooks fits. A worker that lost its claim sends nothing more.
+//! - Quick deliveries (Ting only) are claimed into their own pool and sent in batches to Ting,
+//!   while webhook-bearing deliveries use a separate pool with a per-owner cap so one Silicon's
+//!   silent webhooks never block others.
+//! - Right before each batch or single webhook send, the database is asked whether the claim is
+//!   still this worker's and extended for one full lease. A worker that lost its claim sends
+//!   nothing more.
 //! - Each webhook's final answer, and Ting's, is saved the moment it is known. A retry, by
-//!   whichever worker, goes only to webhooks without a saved answer.
+//!   whichever worker, goes only to channels and webhooks without a saved answer.
 //! - A stopping worker claims nothing, lets running sends finish and gives the rest back.
 //!
 //! One case is left: a worker that dies after a receiver answered and before that is saved.
 //! The receiver then gets the same id once more, and should ignore it.
 
-use std::{collections::HashMap, future::Future, time::Duration};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    future::Future,
+    time::Duration,
+};
 
 use chrono::TimeDelta;
 use secrecy::ExposeSecret as _;
@@ -28,8 +35,11 @@ use crate::{
     config::RetrySettings,
     infrastructure::{
         crypto::{EncryptedSecret, SecretCipherKeyring, stored_destination_associated_data},
-        identity::IdentityStore,
-        postgres::{ExecutionRow, HookDestinationRow, PostgresRepository, RepositoryError},
+        identity::{DeliveryOwner, IdentityStore},
+        postgres::{
+            Claim, ExecutionRow, HookDestinationRow, Outcome, PostgresRepository, RepositoryError,
+            Room, Settled,
+        },
         webhook::{
             ReminderEvent, WebhookClient, WebhookDeliveryError, WebhookDestination,
             destination_url_is_allowed,
@@ -38,6 +48,13 @@ use crate::{
     metrics::Metrics,
     shutdown::Stopping,
 };
+
+/// Maximum simultaneous Ting-only deliveries in flight across batches in one worker.
+pub(crate) const QUICK_CAPACITY: u32 = 400;
+/// Maximum Ting-only deliveries claimed into a single Ting batch call.
+pub(crate) const QUICK_CLAIM_MAX: u32 = 100;
+/// Concurrent webhook requests for a single reminder occurrence.
+pub(crate) const WEBHOOK_FANOUT: usize = 4;
 
 /// A reminder is late when its occurrence was saved more than this after its time. Both times are
 /// stored, so the answer is the same at every try. Ting takes the same `key` again only with
@@ -69,6 +86,27 @@ impl From<WebhookDeliveryError> for Unfinished {
     }
 }
 
+/// What ends a delivery round without an outcome to save.
+#[derive(Clone, Copy, Debug)]
+enum Interruption {
+    Stopping,
+    ClaimLost,
+}
+
+/// Result of one spawned delivery task, so the worker loop can refill freed slots immediately.
+pub(crate) enum Finished {
+    /// A batch of Ting-only occurrences ended.
+    Quick {
+        count: u32,
+        error: Option<anyhow::Error>,
+    },
+    /// One webhook-bearing occurrence ended.
+    Webhook {
+        owner_key: Uuid,
+        error: Option<anyhow::Error>,
+    },
+}
+
 /// Leave for one single send.
 struct Permit {
     /// The database's time, which the send is signed with.
@@ -79,7 +117,13 @@ struct Permit {
     until: Instant,
 }
 
-/// Claims and concurrently delivers one bounded execution batch.
+enum SingleWebhook {
+    Accepted,
+    Rejected(String),
+    AlreadyAnswered,
+}
+
+/// Claims and concurrently delivers reminder occurrences.
 #[derive(Clone, Debug)]
 pub struct DeliveryProcessor {
     repository: PostgresRepository,
@@ -160,10 +204,30 @@ impl DeliveryProcessor {
         delivery
     }
 
-    /// Returns this process's maximum simultaneous outbound deliveries.
+    /// Returns this process's maximum simultaneous outbound webhook deliveries.
     #[must_use]
     pub(crate) const fn max_concurrency(&self) -> u32 {
         self.max_concurrency
+    }
+
+    /// Maximum simultaneous webhook-bearing deliveries claimed for any single owner.
+    #[must_use]
+    pub(crate) fn each_owner(&self) -> u32 {
+        (self.max_concurrency / 4).clamp(1, 8)
+    }
+
+    /// Claims deliveries up to the capacities in `room`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database error if claiming fails.
+    pub(crate) async fn claim(&self, room: &Room) -> Result<Vec<Claim>, RepositoryError> {
+        if self.stopping.is_stopping() {
+            return Ok(Vec::new());
+        }
+        self.repository
+            .claim_deliveries(&self.worker_id, None, self.lease_duration, room)
+            .await
     }
 
     /// Claims and drains one delivery batch, awaiting every acquired lease.
@@ -176,20 +240,27 @@ impl DeliveryProcessor {
         if self.stopping.is_stopping() {
             return Ok(0);
         }
-        let executions = self
-            .repository
-            .claim_deliveries(
-                &self.worker_id,
-                None,
-                self.lease_duration,
-                self.max_concurrency,
-            )
-            .await?;
-        let claimed = executions.len();
+        let room = Room {
+            quick: QUICK_CLAIM_MAX,
+            webhooks: self.max_concurrency,
+            each_owner: self.each_owner(),
+            busy: Vec::new(),
+        };
+        let claims = self.claim(&room).await?;
+        let claimed = claims.len();
         let mut tasks = JoinSet::new();
-        for execution in executions {
+        let mut quick = Vec::new();
+        for claim in claims {
+            if claim.webhooks {
+                let processor = self.clone();
+                tasks.spawn(async move { processor.deliver_with_webhooks(claim).await });
+            } else {
+                quick.push(claim);
+            }
+        }
+        if !quick.is_empty() {
             let processor = self.clone();
-            tasks.spawn(async move { processor.deliver_one(execution).await });
+            tasks.spawn(async move { processor.deliver_quick_batch(quick).await });
         }
 
         let mut first_error = None;
@@ -214,56 +285,218 @@ impl DeliveryProcessor {
         }
     }
 
-    async fn deliver_one(&self, execution: ExecutionRow) -> anyhow::Result<()> {
-        let (key, owner) = match self.resolve_owner(&execution).await {
-            Ok(resolved) => resolved,
-            Err(error) => return self.finish_failure(&execution, error).await,
+    /// Delivers a batch of Ting-only occurrences with batched owner resolution, lease renewal,
+    /// Ting API calls, and settlement.
+    pub(crate) async fn deliver_quick_batch(&self, claims: Vec<Claim>) -> anyhow::Result<()> {
+        if claims.is_empty() {
+            return Ok(());
+        }
+        if self.stopping.is_stopping() {
+            self.release_all(&claims).await?;
+            return Ok(());
+        }
+
+        let keys: Vec<Uuid> = claims
+            .iter()
+            .map(|claim| claim.owner_key)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let Ok(owners) = self.identity.owners_for_delivery(&keys).await else {
+            let settled: Vec<Settled> = claims
+                .iter()
+                .map(|claim| {
+                    self.settle_error(&claim.execution, &retryable("Reminder owner lookup failed"))
+                })
+                .collect();
+            self.settle_and_count(&settled).await?;
+            return Ok(());
         };
-        let event = ReminderEvent {
-            execution_id: execution.id,
-            schedule_id: execution.schedule_id,
-            silicon_id: owner
-                .as_ref()
-                .map(|account| &account.id)
-                .filter(|id| !id.is_empty())
-                .unwrap_or(&execution.silicon_id)
-                .clone(),
-            silicon_uuid: owner.map(|account| account.uuid),
-            text: execution.text.clone(),
-            scheduled_for: execution.scheduled_for,
-            timezone: execution.timezone.clone(),
-            late: execution.created_at - execution.scheduled_for > LATE_AFTER,
+
+        let mut settled = Vec::with_capacity(claims.len());
+        let mut to_send: Vec<(Claim, DeliveryOwner, ReminderEvent)> = Vec::new();
+        for claim in claims {
+            let owner = owners.get(&claim.owner_key);
+            if let Some(owner) = owner
+                && owner.status != "active"
+            {
+                settled.push(self.settle_error(
+                    &claim.execution,
+                    &terminal("Reminder owner is no longer active"),
+                ));
+                continue;
+            }
+            let webhooks = quick_webhook_status(&claim.execution);
+            if claim.execution.ting_status != "pending" {
+                let ting = known_ting_status(&claim.execution.ting_status);
+                settled.push(self.settle_one(&claim.execution, &Ok(ting), &Ok(webhooks)));
+                continue;
+            }
+            if self.testing {
+                settled.push(self.settle_one(&claim.execution, &Ok("simulated"), &Ok(webhooks)));
+                continue;
+            }
+            if self.ting.is_none() {
+                settled.push(self.settle_one(&claim.execution, &Ok("disabled"), &Ok(webhooks)));
+                continue;
+            }
+            let Some(owner) = owner.cloned() else {
+                settled.push(self.settle_one(&claim.execution, &Ok("unsubscribed"), &Ok(webhooks)));
+                continue;
+            };
+            let event = build_event(&claim.execution, Some(&owner));
+            to_send.push((claim, owner, event));
+        }
+
+        if !to_send.is_empty() {
+            self.send_ting_batch(to_send, &mut settled).await?;
+        }
+        self.settle_and_count(&settled).await?;
+        Ok(())
+    }
+
+    async fn send_ting_batch(
+        &self,
+        to_send: Vec<(Claim, DeliveryOwner, ReminderEvent)>,
+        settled: &mut Vec<Settled>,
+    ) -> anyhow::Result<()> {
+        if self.stopping.is_stopping() {
+            for (claim, _, _) in &to_send {
+                self.repository
+                    .release_delivery(claim.execution.id, &self.worker_id, None)
+                    .await?;
+            }
+            return Ok(());
+        }
+        let Some(ting) = &self.ting else {
+            return Ok(());
         };
+        let ids: Vec<Uuid> = to_send.iter().map(|(c, _, _)| c.execution.id).collect();
+        let asked_at = Instant::now();
+        let Ok(alive_ids) = self
+            .repository
+            .renew_delivery_leases(&ids, &self.worker_id, self.lease_duration)
+            .await
+        else {
+            for (claim, _, _) in &to_send {
+                settled.push(self.settle_error(
+                    &claim.execution,
+                    &retryable("The delivery claim could not be checked"),
+                ));
+            }
+            return Ok(());
+        };
+        let alive: HashSet<Uuid> = alive_ids.into_iter().collect();
+        let mut active = Vec::with_capacity(alive.len());
+        for entry in to_send {
+            if alive.contains(&entry.0.execution.id) {
+                active.push(entry);
+            } else {
+                tracing::info!(
+                    execution.id = %entry.0.execution.id,
+                    "delivery claim ended; another worker or a change took over"
+                );
+            }
+        }
+        if active.is_empty() {
+            return Ok(());
+        }
+
+        let margin = SAVE_MARGIN.min(self.lease_duration / 4);
+        let until = asked_at + self.lease_duration.saturating_sub(margin);
+        let request_items: Vec<(&str, &ReminderEvent)> = active
+            .iter()
+            .map(|(_, owner, event)| (owner.uuid.as_str(), event))
+            .collect();
+        let raw_results = timeout_at(until, ting.send_many(&request_items))
+            .await
+            .unwrap_or_else(|_| vec![Err(retryable("Ting did not answer in time")); active.len()]);
+
+        let mut ting_answers: Vec<(Uuid, &'static str)> = Vec::with_capacity(active.len());
+        let mut final_results = Vec::with_capacity(active.len());
+        for ((claim, owner, _), result) in active.iter().zip(raw_results) {
+            let outcome = match result {
+                Ok("unsubscribed") if !owner.ting_registered => Err(retryable(
+                    "Ting is waiting for the Silicon to open Remind or enable notifications",
+                )),
+                Ok(status) => {
+                    ting_answers.push((claim.execution.id, status));
+                    Ok(status)
+                }
+                Err(error) => {
+                    if !error.is_retryable() {
+                        ting_answers.push((claim.execution.id, "failed"));
+                    }
+                    Err(error)
+                }
+            };
+            final_results.push(outcome);
+        }
+        self.save_ting_answers(&ting_answers).await;
+
+        for ((claim, _, _), ting_result) in active.into_iter().zip(final_results) {
+            let webhooks = quick_webhook_status(&claim.execution);
+            settled.push(self.settle_one(&claim.execution, &ting_result, &Ok(webhooks)));
+        }
+        Ok(())
+    }
+
+    /// Delivers one occurrence that also has webhooks, running Ting and parallel webhooks together.
+    pub(crate) async fn deliver_with_webhooks(&self, claim: Claim) -> anyhow::Result<()> {
+        let owner = match self.resolve_owner(claim.owner_key).await {
+            Ok(owner) => owner,
+            Err(error) => {
+                let settled = self.settle_error(&claim.execution, &error);
+                self.settle_and_count(&[settled]).await?;
+                return Ok(());
+            }
+        };
+        let event = build_event(&claim.execution, owner.as_ref());
+        let ting_registered = owner.as_ref().is_some_and(|row| row.ting_registered);
         let (ting, hooks) = tokio::join!(
             async {
-                if execution.ting_status == "pending" {
-                    self.deliver_ting(&event).await
+                if claim.execution.ting_status == "pending" {
+                    self.deliver_ting(&event, ting_registered).await
                 } else {
-                    Ok(execution.ting_status.as_str())
+                    Ok(known_ting_status(&claim.execution.ting_status))
                 }
             },
             async {
-                if execution.webhook_status == "pending" {
-                    self.deliver_webhooks(key, &event).await
+                if claim.execution.webhook_status == "pending" {
+                    self.deliver_webhooks(claim.owner_key, &event).await
                 } else {
-                    Ok(execution.webhook_status.as_str())
+                    Ok(known_webhook_status(&claim.execution.webhook_status))
                 }
             }
         );
         let (ting, hooks) = match (failed_or_settled(ting), failed_or_settled(hooks)) {
             (Ok(ting), Ok(hooks)) => (ting, hooks),
             (Err(Interruption::ClaimLost), _) | (_, Err(Interruption::ClaimLost)) => {
-                tracing::info!(execution.id = %execution.id, "delivery claim ended; another worker or a change took over");
+                tracing::info!(
+                    execution.id = %claim.execution.id,
+                    "delivery claim ended; another worker or a change took over"
+                );
                 return Ok(());
             }
             _ => {
                 self.repository
-                    .release_delivery(execution.id, &self.worker_id, None)
+                    .release_delivery(claim.execution.id, &self.worker_id, None)
                     .await?;
                 return Ok(());
             }
         };
-        self.finish_channels(&execution, ting, hooks).await
+        let settled = self.settle_one(&claim.execution, &ting, &hooks);
+        self.settle_and_count(&[settled]).await?;
+        Ok(())
+    }
+
+    async fn release_all(&self, claims: &[Claim]) -> anyhow::Result<()> {
+        for claim in claims {
+            self.repository
+                .release_delivery(claim.execution.id, &self.worker_id, None)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Asks the database right before one single send whether the claim is still ours, and
@@ -300,7 +533,7 @@ impl DeliveryProcessor {
 
     /// Saves what a receiver answered. Losing it would send the reminder again, so a database
     /// that is away for a moment is waited for.
-    async fn save_answer<F, Saved>(&self, execution_id: Uuid, write: F)
+    async fn save_answer<F, Saved>(&self, execution_id: Option<Uuid>, write: F)
     where
         F: Fn() -> Saved,
         Saved: Future<Output = Result<(), RepositoryError>>,
@@ -309,87 +542,115 @@ impl DeliveryProcessor {
             match write().await {
                 Ok(()) => return,
                 Err(error) => {
-                    tracing::warn!(execution.id = %execution_id, %error, "saving a delivery answer will be tried again");
+                    tracing::warn!(execution.id = ?execution_id, %error, "saving a delivery answer will be tried again");
                     sleep(wait).await;
                 }
             }
         }
         if let Err(error) = write().await {
-            tracing::error!(execution.id = %execution_id, %error, "a delivery answer could not be saved");
+            tracing::error!(execution.id = ?execution_id, %error, "a delivery answer could not be saved");
         }
     }
 
-    async fn finish_channels(
+    async fn save_ting_answers(&self, answers: &[(Uuid, &str)]) {
+        if answers.is_empty() {
+            return;
+        }
+        let one = (answers.len() == 1).then(|| answers[0].0);
+        self.save_answer(one, || self.repository.record_ting_answers(answers))
+            .await;
+    }
+
+    fn settle_one(
         &self,
         execution: &ExecutionRow,
-        ting: Result<&str, WebhookDeliveryError>,
-        hooks: Result<&str, WebhookDeliveryError>,
-    ) -> anyhow::Result<()> {
+        ting: &Result<&'static str, WebhookDeliveryError>,
+        hooks: &Result<&'static str, WebhookDeliveryError>,
+    ) -> Settled {
         let last_attempt = execution.attempt_count >= i32::from(self.retry.max_attempts);
-        let ting_status = channel_status(&ting, last_attempt);
-        let webhook_status = channel_status(&hooks, last_attempt);
-        self.repository
-            .record_channels(
-                execution.id,
-                &self.worker_id,
-                ting_status,
-                webhook_status,
-                None,
-            )
-            .await?;
+        let ting_status = channel_status(ting, last_attempt);
+        let webhook_status = channel_status(hooks, last_attempt);
 
         // A terminal failure in one channel must never suppress retries for the other.
-        if ting_status == "pending" || webhook_status == "pending" {
-            let reason = [&ting, &hooks]
+        let outcome = if ting_status == "pending" || webhook_status == "pending" {
+            let reason = [ting, hooks]
                 .into_iter()
                 .filter_map(|result| result.as_ref().err())
                 .find(|error| error.is_retryable())
-                .map_or("Delivery is pending", WebhookDeliveryError::reason);
-            return self
-                .finish_failure(
-                    execution,
-                    WebhookDeliveryError::Retryable {
-                        reason: reason.to_owned(),
-                    },
-                )
-                .await;
-        }
-        if ting_status == "failed" || webhook_status == "failed" {
+                .map_or("Delivery is pending", WebhookDeliveryError::reason)
+                .to_owned();
+            let attempt = u16::try_from(execution.attempt_count).unwrap_or(u16::MAX);
+            Outcome::Again(retry_delay(&self.retry, execution.id, attempt), reason)
+        } else if ting_status == "failed" || webhook_status == "failed" {
             let reason = ting
                 .as_ref()
                 .err()
                 .or(hooks.as_ref().err())
-                .map_or("A delivery channel failed", WebhookDeliveryError::reason);
-            return self
-                .finish_failure(
-                    execution,
-                    WebhookDeliveryError::Terminal {
-                        reason: reason.to_owned(),
-                    },
-                )
-                .await;
+                .map_or("A delivery channel failed", WebhookDeliveryError::reason)
+                .to_owned();
+            Outcome::Failed(reason)
+        } else if ting_status == "unsubscribed" && webhook_status == "none" {
+            Outcome::Failed("Ting has no Remind subscription and there are no webhooks".to_owned())
+        } else {
+            Outcome::Delivered(webhook_status == "delivered")
+        };
+
+        Settled {
+            execution_id: execution.id,
+            ting: ting_status,
+            webhooks: webhook_status,
+            outcome,
         }
-        if ting_status == "unsubscribed" && webhook_status == "none" {
-            return self
-                .finish_failure(
-                    execution,
-                    terminal("Ting has no Remind subscription and there are no webhooks"),
-                )
-                .await;
-        }
-        self.repository
-            .mark_delivery_succeeded(
-                execution.id,
-                &self.worker_id,
-                (webhook_status == "delivered").then_some(execution.id),
-                None,
+    }
+
+    fn settle_error(&self, execution: &ExecutionRow, error: &WebhookDeliveryError) -> Settled {
+        let attempt = u16::try_from(execution.attempt_count).unwrap_or(u16::MAX);
+        let ting = known_ting_status(&execution.ting_status);
+        let webhooks = known_webhook_status(&execution.webhook_status);
+        let outcome = if error.is_retryable() && attempt < self.retry.max_attempts {
+            Outcome::Again(
+                retry_delay(&self.retry, execution.id, attempt),
+                error.reason().to_owned(),
             )
-            .await?;
-        self.metrics.deliveries_succeeded.inc();
+        } else {
+            Outcome::Failed(error.reason().to_owned())
+        };
+        Settled {
+            execution_id: execution.id,
+            ting,
+            webhooks,
+            outcome,
+        }
+    }
+
+    async fn settle_and_count(&self, settled: &[Settled]) -> anyhow::Result<()> {
+        if settled.is_empty() {
+            return Ok(());
+        }
+        let applied: HashSet<Uuid> = self
+            .repository
+            .settle_deliveries(&self.worker_id, None, settled)
+            .await?
+            .into_iter()
+            .collect();
+        for one in settled {
+            if !applied.contains(&one.execution_id) {
+                continue;
+            }
+            match one.outcome {
+                Outcome::Delivered(_) => self.metrics.deliveries_succeeded.inc(),
+                Outcome::Again(_, _) => self.metrics.deliveries_retried.inc(),
+                Outcome::Failed(_) => self.metrics.deliveries_failed.inc(),
+            };
+        }
         Ok(())
     }
 
-    async fn deliver_ting(&self, event: &ReminderEvent) -> Result<&'static str, Unfinished> {
+    async fn deliver_ting(
+        &self,
+        event: &ReminderEvent,
+        ting_registered: bool,
+    ) -> Result<&'static str, Unfinished> {
         if self.testing {
             return Ok("simulated");
         }
@@ -407,38 +668,25 @@ impl DeliveryProcessor {
             Ok(result) => result,
             Err(error) => {
                 if !error.is_retryable() {
-                    self.save_ting(event.execution_id, "failed").await;
+                    self.save_ting_answers(&[(event.execution_id, "failed")])
+                        .await;
                 }
                 return Err(error.into());
             }
         };
-        if result == "unsubscribed" {
-            let enrolled: bool = sqlx::query_scalar(
-                "SELECT ting_registered_at IS NOT NULL FROM accounts WHERE uuid=$1",
+        if result == "unsubscribed" && !ting_registered {
+            return Err(retryable(
+                "Ting is waiting for the Silicon to open Remind or enable notifications",
             )
-            .bind(recipient)
-            .fetch_one(self.identity.pool())
-            .await
-            .map_err(|_| retryable("Ting registration lookup failed"))?;
-            if !enrolled {
-                return Err(retryable(
-                    "Ting is waiting for the Silicon to open Remind or enable notifications",
-                )
-                .into());
-            }
+            .into());
         }
-        self.save_ting(event.execution_id, result).await;
+        self.save_ting_answers(&[(event.execution_id, result)])
+            .await;
         Ok(result)
     }
 
-    async fn save_ting(&self, execution_id: Uuid, status: &str) {
-        self.save_answer(execution_id, || {
-            self.repository.record_ting_answer(execution_id, status)
-        })
-        .await;
-    }
-
-    /// Sends to every webhook that has not given its final answer yet, one after another.
+    /// Sends to every webhook that has not given its final answer yet, up to [`WEBHOOK_FANOUT`]
+    /// at a time.
     async fn deliver_webhooks(
         &self,
         key: Uuid,
@@ -466,48 +714,61 @@ impl DeliveryProcessor {
             .find(|answer| answer.status == "rejected")
             .map(|answer| answer.reason.clone().unwrap_or_default());
         let mut again = None;
-        for row in rows.iter().filter(|row| !answers.contains_key(&row.id)) {
-            let result = match self.decrypt_destination(row) {
-                Ok(destination) => {
-                    if self.testing
-                        && !self
-                            .test_webhook_urls
-                            .iter()
-                            .any(|url| url == destination.endpoint_url.as_str())
-                    {
-                        continue;
-                    }
-                    let permit = self.before_send(event.execution_id, Some(row.id)).await?;
-                    if permit.answered {
-                        continue;
-                    }
-                    timeout_at(
-                        permit.until,
-                        self.webhook_client.deliver(&destination, event, permit.now),
-                    )
-                    .await
-                    .unwrap_or_else(|_| Err(retryable("Webhook did not answer in time")))
-                }
-                Err(error) => Err(error),
-            };
-            let rejection = match result {
-                Ok(_) => None,
-                Err(error) if error.is_retryable() => {
-                    again.get_or_insert(error);
-                    continue;
-                }
-                Err(error) => Some(error.reason().to_owned()),
-            };
-            self.save_answer(event.execution_id, || {
-                self.repository.record_webhook_answer(
-                    event.execution_id,
-                    row.id,
-                    rejection.as_deref(),
-                )
-            })
+        let mut pending = self
+            .prepare_pending_webhooks(
+                &rows,
+                &answers,
+                event.execution_id,
+                &mut rejected,
+                &mut again,
+            )
             .await;
-            delivered |= rejection.is_none();
-            rejected = rejected.or(rejection);
+
+        let mut tasks = JoinSet::new();
+        let mut interrupted: Option<Interruption> = None;
+
+        while tasks.len() < WEBHOOK_FANOUT && !self.stopping.is_stopping() {
+            let Some((destination_id, destination)) = pending.pop_front() else {
+                break;
+            };
+            self.spawn_webhook(&mut tasks, destination_id, destination, event);
+        }
+
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok(Ok(SingleWebhook::Accepted)) => delivered = true,
+                Ok(Ok(SingleWebhook::Rejected(reason))) => rejected = rejected.or(Some(reason)),
+                Ok(Ok(SingleWebhook::AlreadyAnswered)) => {}
+                Ok(Err(Unfinished::Failed(error))) => {
+                    again.get_or_insert(error);
+                }
+                Ok(Err(Unfinished::ClaimLost)) => {
+                    interrupted = Some(Interruption::ClaimLost);
+                }
+                Ok(Err(Unfinished::Stopping)) => {
+                    if !matches!(interrupted, Some(Interruption::ClaimLost)) {
+                        interrupted = Some(Interruption::Stopping);
+                    }
+                }
+                Err(_) => {
+                    again.get_or_insert(retryable("Webhook delivery task did not finish"));
+                }
+            }
+            if interrupted.is_none()
+                && !self.stopping.is_stopping()
+                && let Some((destination_id, destination)) = pending.pop_front()
+            {
+                self.spawn_webhook(&mut tasks, destination_id, destination, event);
+            }
+        }
+
+        match interrupted {
+            Some(Interruption::ClaimLost) => return Err(Unfinished::ClaimLost),
+            Some(Interruption::Stopping) => return Err(Unfinished::Stopping),
+            None if !pending.is_empty() && self.stopping.is_stopping() => {
+                return Err(Unfinished::Stopping);
+            }
+            None => {}
         }
         if let Some(error) = again {
             return Err(error.into());
@@ -518,33 +779,119 @@ impl DeliveryProcessor {
         Ok(if delivered { "delivered" } else { "simulated" })
     }
 
+    async fn prepare_pending_webhooks(
+        &self,
+        rows: &[HookDestinationRow],
+        answers: &HashMap<Uuid, crate::infrastructure::postgres::WebhookAnswer>,
+        execution_id: Uuid,
+        rejected: &mut Option<String>,
+        again: &mut Option<WebhookDeliveryError>,
+    ) -> VecDeque<(Uuid, WebhookDestination)> {
+        let mut pending = VecDeque::new();
+        for row in rows.iter().filter(|row| !answers.contains_key(&row.id)) {
+            match self.decrypt_destination(row) {
+                Ok(destination) => {
+                    if self.testing
+                        && !self
+                            .test_webhook_urls
+                            .iter()
+                            .any(|url| url == destination.endpoint_url.as_str())
+                    {
+                        continue;
+                    }
+                    pending.push_back((row.id, destination));
+                }
+                Err(error) if error.is_retryable() => {
+                    again.get_or_insert(error);
+                }
+                Err(error) => {
+                    let reason = error.reason().to_owned();
+                    self.save_answer(Some(execution_id), || {
+                        self.repository.record_webhook_answer(
+                            execution_id,
+                            row.id,
+                            Some(reason.as_str()),
+                        )
+                    })
+                    .await;
+                    *rejected = rejected.take().or(Some(reason));
+                }
+            }
+        }
+        pending
+    }
+
+    fn spawn_webhook(
+        &self,
+        tasks: &mut JoinSet<Result<SingleWebhook, Unfinished>>,
+        destination_id: Uuid,
+        destination: WebhookDestination,
+        event: &ReminderEvent,
+    ) {
+        let processor = self.clone();
+        let event = event.clone();
+        tasks.spawn(async move {
+            processor
+                .deliver_single_webhook(destination_id, destination, event)
+                .await
+        });
+    }
+
+    async fn deliver_single_webhook(
+        &self,
+        destination_id: Uuid,
+        destination: WebhookDestination,
+        event: ReminderEvent,
+    ) -> Result<SingleWebhook, Unfinished> {
+        let permit = self
+            .before_send(event.execution_id, Some(destination_id))
+            .await?;
+        if permit.answered {
+            return Ok(SingleWebhook::AlreadyAnswered);
+        }
+        let result = timeout_at(
+            permit.until,
+            self.webhook_client
+                .deliver(&destination, &event, permit.now),
+        )
+        .await
+        .unwrap_or_else(|_| Err(retryable("Webhook did not answer in time")));
+        let rejection = match result {
+            Ok(_) => None,
+            Err(error) if error.is_retryable() => return Err(error.into()),
+            Err(error) => Some(error.reason().to_owned()),
+        };
+        self.save_answer(Some(event.execution_id), || {
+            self.repository.record_webhook_answer(
+                event.execution_id,
+                destination_id,
+                rejection.as_deref(),
+            )
+        })
+        .await;
+        Ok(match rejection {
+            None => SingleWebhook::Accepted,
+            Some(reason) => SingleWebhook::Rejected(reason),
+        })
+    }
+
     /// Resolve the stable recipient and check production lifecycle state even for a sandbox copy.
     async fn resolve_owner(
         &self,
-        execution: &ExecutionRow,
-    ) -> Result<(Uuid, Option<crate::domain::AccountRef>), WebhookDeliveryError> {
-        let key = self
-            .repository
-            .execution_owner_key(execution.id)
-            .await
-            .map_err(|_| retryable("Reminder owner lookup failed"))?;
+        key: Uuid,
+    ) -> Result<Option<DeliveryOwner>, WebhookDeliveryError> {
         let owner = self
             .identity
-            .owners_by_keys(&[key])
+            .owners_for_delivery(&[key])
             .await
             .map_err(|_| retryable("Reminder owner lookup failed"))?
             .remove(&key);
         if let Some(owner) = &owner
-            && self
-                .identity
-                .find(&owner.uuid)
-                .await
-                .map_err(|_| retryable("Reminder owner lookup failed"))?
-                .is_none_or(|row| row.status != "active")
+            && owner.status != "active"
         {
             return Err(terminal("Reminder owner is no longer active"));
         }
-        Ok((key, owner))
+        Ok(owner)
     }
 
     fn decrypt_destination(
@@ -593,31 +940,22 @@ impl DeliveryProcessor {
             signing_secret,
         })
     }
+}
 
-    async fn finish_failure(
-        &self,
-        execution: &ExecutionRow,
-        error: WebhookDeliveryError,
-    ) -> anyhow::Result<()> {
-        let attempt = u16::try_from(execution.attempt_count).unwrap_or(u16::MAX);
-        if error.is_retryable() && attempt < self.retry.max_attempts {
-            self.repository
-                .mark_delivery_retrying(
-                    execution.id,
-                    &self.worker_id,
-                    None,
-                    retry_delay(&self.retry, execution.id, attempt),
-                    error.reason(),
-                )
-                .await?;
-            self.metrics.deliveries_retried.inc();
-        } else {
-            self.repository
-                .mark_delivery_failed(execution.id, &self.worker_id, None, error.reason())
-                .await?;
-            self.metrics.deliveries_failed.inc();
-        }
-        Ok(())
+fn build_event(execution: &ExecutionRow, owner: Option<&DeliveryOwner>) -> ReminderEvent {
+    ReminderEvent {
+        execution_id: execution.id,
+        schedule_id: execution.schedule_id,
+        silicon_id: owner
+            .map(|account| &account.id)
+            .filter(|id| !id.is_empty())
+            .unwrap_or(&execution.silicon_id)
+            .clone(),
+        silicon_uuid: owner.map(|account| account.uuid.clone()),
+        text: execution.text.clone(),
+        scheduled_for: execution.scheduled_for,
+        timezone: execution.timezone.clone(),
+        late: execution.created_at - execution.scheduled_for > LATE_AFTER,
     }
 }
 
@@ -646,15 +984,9 @@ pub fn retry_delay(policy: &RetrySettings, execution_id: Uuid, attempt: u16) -> 
     Duration::from_millis(u64::try_from(total_ms).unwrap_or(u64::MAX))
 }
 
-/// What ends a delivery round without an outcome to save.
-enum Interruption {
-    Stopping,
-    ClaimLost,
-}
-
 fn failed_or_settled(
-    result: Result<&str, Unfinished>,
-) -> Result<Result<&str, WebhookDeliveryError>, Interruption> {
+    result: Result<&'static str, Unfinished>,
+) -> Result<Result<&'static str, WebhookDeliveryError>, Interruption> {
     match result {
         Ok(status) => Ok(Ok(status)),
         Err(Unfinished::Failed(error)) => Ok(Err(error)),
@@ -663,14 +995,46 @@ fn failed_or_settled(
     }
 }
 
-fn channel_status<'a>(
-    result: &Result<&'a str, WebhookDeliveryError>,
+fn channel_status(
+    result: &Result<&'static str, WebhookDeliveryError>,
     last_attempt: bool,
-) -> &'a str {
+) -> &'static str {
     match result {
         Ok(status) => status,
         Err(error) if error.is_retryable() && !last_attempt => "pending",
         Err(_) => "failed",
+    }
+}
+
+fn quick_webhook_status(execution: &ExecutionRow) -> &'static str {
+    if matches!(execution.webhook_status.as_str(), "pending" | "untracked") {
+        "none"
+    } else {
+        known_webhook_status(&execution.webhook_status)
+    }
+}
+
+fn known_ting_status(status: &str) -> &'static str {
+    match status {
+        "untracked" => "untracked",
+        "accepted" => "accepted",
+        "blocked" => "blocked",
+        "unsubscribed" => "unsubscribed",
+        "disabled" => "disabled",
+        "simulated" => "simulated",
+        "failed" => "failed",
+        _ => "pending",
+    }
+}
+
+fn known_webhook_status(status: &str) -> &'static str {
+    match status {
+        "untracked" => "untracked",
+        "delivered" => "delivered",
+        "none" => "none",
+        "simulated" => "simulated",
+        "failed" => "failed",
+        _ => "pending",
     }
 }
 
@@ -729,11 +1093,6 @@ mod tests {
             .bind(schedule).bind(key).execute(&environment_pool).await?;
         sqlx::query("INSERT INTO executions(id,schedule_id,org_id,silicon_id,schedule_version,schedule_kind,scheduled_for,reminder_text,timezone,next_attempt_at) VALUES($1,$2,NULL,'si:owner',1,'one_time',clock_timestamp(),'fixture','UTC',clock_timestamp())")
             .bind(execution_id).bind(schedule).execute(&environment_pool).await?;
-        let execution =
-            sqlx::query_as("SELECT *, reminder_text AS text FROM executions WHERE id=$1")
-                .bind(execution_id)
-                .fetch_one(&environment_pool)
-                .await?;
         let encryption = SecretCipherKeyring::from_base64url(
             1,
             &BTreeMap::from([(1, SecretString::from(URL_SAFE_NO_PAD.encode([7; 32])))]),
@@ -753,14 +1112,14 @@ mod tests {
             Metrics::new(),
         )
         .with_repository(PostgresRepository::new(environment_pool.clone()));
-        assert!(processor.resolve_owner(&execution).await.is_ok());
+        assert!(processor.resolve_owner(key).await.is_ok());
         for status in ["access_removed", "deleted"] {
             sqlx::query("UPDATE accounts SET status=$1 WHERE uuid='Owner'")
                 .bind(status)
                 .execute(&production_pool)
                 .await?;
             assert!(matches!(
-                processor.resolve_owner(&execution).await,
+                processor.resolve_owner(key).await,
                 Err(WebhookDeliveryError::Terminal { .. })
             ));
         }

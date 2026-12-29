@@ -98,7 +98,10 @@ const due = (which, when) => sql(`UPDATE schedules SET next_run_at = ${when} WHE
 const seconds = (count) => `clock_timestamp() + interval '${count} seconds'`;
 
 const arrived = async (kind = "ting") => (await stand("calls")).calls.filter((one) => one.kind === kind);
-const lateness = (one) => one.arrived - Date.parse(JSON.parse(one.request.body).data?.scheduled_for ?? JSON.parse(one.request.body).scheduled_for);
+const lateness = (one) => {
+  const body = JSON.parse(one.request.body);
+  return one.arrived - Date.parse(body.data?.scheduled_for ?? body.payload?.scheduled_for ?? body.scheduled_for);
+};
 const statements = () => Number(sql(`SELECT coalesce(sum(calls), 0) FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
   WHERE d.datname = 'remind_delivery' AND query NOT LIKE '%pg_stat%'`, ADMIN));
 const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];

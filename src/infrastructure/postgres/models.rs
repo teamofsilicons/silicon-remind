@@ -283,16 +283,6 @@ pub struct ExecutionCursor {
     pub id: Uuid,
 }
 
-/// Result of atomically materializing one locked due schedule.
-#[derive(Clone, Debug)]
-pub struct DueMaterialization {
-    /// Durable occurrence row.
-    pub execution: ExecutionRow,
-    /// Whether this transaction inserted the occurrence rather than observing
-    /// an already-materialized unique occurrence.
-    pub inserted: bool,
-}
-
 /// Encrypted per-configured webhook receiver routing and signing material.
 #[derive(Clone, Debug, FromRow)]
 pub struct HookDestinationRow {
