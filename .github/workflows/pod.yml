@@ -1,31 +1,13 @@
 name: Pod
 
-# Builds the image for pods once and runs every backend test against it (deploy/pods/test.sh). Only
-# when something changed that ends up in the image or tests it. The Rust tests are in ci.yml.
+# Builds the image for pods once and runs every backend test against it (deploy/pods/test.sh).
+# The Rust tests are in ci.yml.
 on:
   push:
-    branches: [staging, next/pods]
-    paths: &backend
-      - src/**
-      - crates/**
-      - migrations/**
-      - testing/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - rustfmt.toml
-      - openapi.yaml
-      - Dockerfile
-      - .dockerignore
-      - deploy/pods/**
-      - deploy/pod.yaml
-      - deploy/runtime-grants.sql
-      - .github/workflows/pod.yml
-      - "!**/*.md"
+    branches: [staging]
   pull_request:
     branches: [staging]
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: *backend
 
 permissions:
   contents: read
@@ -35,70 +17,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ci.yml skips drafts, so the branch next/pods runs the Rust tests here. Take this job and the
-  # branch out once its pull request is no longer a draft.
-  tests:
-    name: Tests
-    if: github.ref == 'refs/heads/next/pods'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 30
-    env:
-      REMIND_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
-      - uses: Swatinem/rust-cache@v2
-      # The tests run although clippy complains, so that one run shows everything.
-      - name: Format, clippy and all Rust tests
-        shell: bash
-        run: |
-          {
-            failed=0
-            cargo fmt --all -- --check || failed=1
-            cargo clippy --locked --workspace --all-targets --all-features -- -D warnings || failed=1
-            cargo test --locked --workspace --all-targets --all-features --no-fail-fast || failed=1
-            exit "$failed"
-          } 2>&1 | tee tests.txt
-      # The results are then on the page of the run, without opening the log.
-      - name: Results
-        if: ${{ !cancelled() }}
-        run: deploy/pods/results.sh tests.txt "Rust tests"
-      - run: python3 deploy/aws/test_bootstrap_grants.py
-      - run: python3 scripts/sync-package-docs.py --check && python3 -m py_compile scripts/*.py
-      # The pages only call the backend at another address: they must still build.
-      - uses: actions/setup-node@v7
-        if: ${{ !cancelled() }}
-        with:
-          node-version: 24
-      - uses: pnpm/action-setup@v6
-        if: ${{ !cancelled() }}
-        with:
-          version: 10.33.0
-      - name: Website and docs
-        if: ${{ !cancelled() }}
-        run: |
-          pnpm --dir frontend install --frozen-lockfile
-          pnpm --dir frontend typecheck
-          pnpm --dir frontend build
-          npm ci --prefix docs-site
-          npm run build --prefix docs-site
-          npm run check --prefix docs-site
-
   image:
     name: Image and backend tests
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

@@ -1,6 +1,6 @@
 # Remind documentation site
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -49,7 +49,6 @@ Only in `dist/`, which is made new each time and is not in Git.
 
 ## Things that surprise people
 
-- Until the [move to Vercel](../docs/migration/backend-address.md), merging does not update the live site: the files are
-  put on the [current server](../deploy/aws/live/README.md) by hand, in `/opt/remind/docs`.
+- Vercel builds the branch `website-docs`. A merge into `main` moves it when something the site is built from changed.
 - A new guide is published by itself, but it shows in the menu only after you add it to `navigation` in `build.mjs`.
 - The CLI and the client carry copies of the guides. Run `python3 scripts/sync-package-docs.py` after editing `docs/`.

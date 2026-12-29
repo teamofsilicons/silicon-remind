@@ -305,12 +305,6 @@ impl EncryptionSettings {
         let key = <[u8; 32]>::try_from(decoded.as_slice()).ok()?;
         Some(SecretBox::new(Box::new(key)))
     }
-
-    /// Decodes the active encryption key into fixed-size secret material.
-    #[must_use]
-    pub fn decoded_current_key(&self) -> Option<SecretBox<[u8; 32]>> {
-        self.decoded_key(self.current_version)
-    }
 }
 
 /// Generic outbound webhook-delivery policy.

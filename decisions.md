@@ -257,7 +257,7 @@ append-only redacted audit rows in the same transaction as their state change.
 **Status:** Accepted
 
 `openapi.yaml` remains the public schedules contract and
-`API_DOCS.md` its explanation. The implementation covers its six operations and
+`docs/api/README.md` its explanation. The implementation covers its six operations and
 does not add legacy Glass `/crons` aliases or Interface CLI response shapes.
 Internal operational endpoints are mounted outside `/api/v1` and documented
 separately so they cannot accidentally become public product surface.

@@ -332,7 +332,6 @@ impl From<crate::infrastructure::postgres::RepositoryError> for AppError {
             ),
             RepositoryError::IdempotencyConflict => Self::conflict("idempotency_conflict"),
             RepositoryError::IdempotencyIncomplete => Self::conflict("idempotency_in_progress"),
-            RepositoryError::EventReceiptConflict => Self::conflict("event_id_conflict"),
             RepositoryError::SiliconUnavailable => Self::described(
                 StatusCode::CONFLICT,
                 "silicon_unavailable",

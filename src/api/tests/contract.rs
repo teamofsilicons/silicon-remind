@@ -16,8 +16,8 @@ struct Documented {
 }
 
 fn documented() -> anyhow::Result<Vec<Documented>> {
-    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/openapi.yaml"))?;
-    let document: Value = serde_yml::from_str(&source)?;
+    let source = include_str!("../../../openapi.yaml");
+    let document: Value = serde_yml::from_str(source)?;
     let paths = document["paths"]
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("openapi.yaml has no paths"))?;

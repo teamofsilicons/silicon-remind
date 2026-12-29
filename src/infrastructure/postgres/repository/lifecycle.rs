@@ -165,47 +165,6 @@ struct LegacyRevokedRow {
 }
 
 impl PostgresRepository {
-    /// Records an authenticated event exactly once by source and event id. A
-    /// duplicate with an identical payload returns the original receipt;
-    /// reusing an id with different bytes is rejected.
-    ///
-    /// # Errors
-    ///
-    /// Returns a receipt conflict, an input error, or a database error.
-    pub async fn record_internal_event(
-        &self,
-        event: &NewInternalEvent,
-        audit: &AuditContext,
-    ) -> Result<(InternalEventReceiptRow, bool), RepositoryError> {
-        validate_internal_event(event)?;
-        let mut transaction = self.pool.begin().await?;
-        let inserted = insert_internal_event_receipt(&mut transaction, event).await?;
-        let was_inserted = inserted.is_some();
-        let receipt = if let Some(row) = inserted {
-            row
-        } else {
-            let row = lock_internal_event_receipt(&mut transaction, event).await?;
-            if row.payload_hash.as_slice() != event.payload_hash.as_slice() {
-                return Err(RepositoryError::EventReceiptConflict);
-            }
-            row
-        };
-        if was_inserted {
-            append_audit(
-                &mut transaction,
-                event.org_id.as_deref(),
-                audit,
-                "internal_event.received",
-                "internal_event_receipt",
-                Some(receipt.id.to_string()),
-                json!({"source": event.source, "event_type": event.event_type}),
-            )
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok((receipt, was_inserted))
-    }
-
     /// Drains schedules and subscriptions that IAM revoked before the move to
     /// Silicon Accounts (only rows that still carry an organization). After the
     /// cutover no new IAM revocation can appear, so this only finishes work the
@@ -379,22 +338,6 @@ pub(crate) async fn insert_internal_event_receipt(
         .fetch_optional(&mut **transaction)
         .await
         .map_err(RepositoryError::from)
-}
-
-async fn lock_internal_event_receipt(
-    transaction: &mut Transaction<'_, Postgres>,
-    event: &NewInternalEvent,
-) -> Result<InternalEventReceiptRow, RepositoryError> {
-    let sql = format!(
-        "SELECT {RECEIPT_COLUMNS} FROM internal_event_receipts r \
-         WHERE r.source = $1 AND r.event_id = $2 FOR UPDATE"
-    );
-    sqlx::query_as::<_, InternalEventReceiptRow>(AssertSqlSafe(sql))
-        .bind(&event.source)
-        .bind(&event.event_id)
-        .fetch_optional(&mut **transaction)
-        .await?
-        .ok_or(RepositoryError::InvalidState)
 }
 
 /// Marks a pending receipt processed.

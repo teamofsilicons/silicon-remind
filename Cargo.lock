@@ -3310,7 +3310,6 @@ version = "0.8.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
- "async-trait",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -3338,7 +3337,6 @@ dependencies = [
  "sha2 0.10.9",
  "silicon-accounts-client",
  "sqlx",
- "subtle",
  "testcontainers",
  "testcontainers-modules",
  "thiserror",

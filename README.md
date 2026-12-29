@@ -1,6 +1,6 @@
 # Silicon Remind
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 Start with the [hosted usage and developer docs](https://docs.remind.teamofsilicons.com).
 
@@ -18,7 +18,7 @@ Each part has its own README that explains how it works:
 | [crates/cli/](crates/cli/README.md) | the `remind` command line |
 | [crates/client/](crates/client/README.md) | the Rust client |
 | [docs-site/](docs-site/README.md) | the documentation website, built from [docs/](docs/README.md) |
-| [deploy/](deploy/README.md) | what runs on AWS, and how |
+| [deploy/](deploy/README.md) | what Remind needs to run in the cluster, and the tests of its image |
 | [scripts/](scripts/README.md) | local test setup, release packaging and one-time data moves |
 
 When you change code in a folder, update its README and its `Last updated` date.
@@ -231,13 +231,12 @@ identity service still present in an environment are ignored, with one warning e
 
 The [Dockerfile](Dockerfile) builds two images. `docker build .` makes the small one for pods, with the API and the worker;
 [deploy/pods](deploy/pods/README.md) describes it and tests several copies of it. `docker build --target runtime .` makes
-the one that Compose and today's server use, with all programs in `/usr/local/bin`; its default entrypoint is `remind-api`.
+the one that Compose uses, with all programs in `/usr/local/bin`; its default entrypoint is `remind-api`.
 
 The Compose stack is for local development. A deployment keeps its secrets outside the image, runs the migrator as a
 one-shot release step, exposes only the API publicly, keeps worker port `9090` reachable only from
-health probes and the metrics collector, and preserves graceful `SIGTERM` windows. Production runs on one EC2 host,
-shared with other apps: [docs/deployment.md](docs/deployment.md) and
-[deploy/aws/live/README.md](deploy/aws/live/README.md).
+health probes and the metrics collector, and preserves graceful `SIGTERM` windows. How production runs and how a release
+goes live: [docs/deployment.md](docs/deployment.md) and [deploy/README.md](deploy/README.md).
 
 ## Licence
 

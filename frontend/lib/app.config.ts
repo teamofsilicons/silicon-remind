@@ -29,7 +29,6 @@ export const appConfig: AppConfig = {
     { href: "/settings", label: "Settings", icon: Settings2 },
   ],
   signIn: { scopes: ["email", "timezone"] },
-  api: { telemetryOptOut: "x-remind-telemetry" },
   landing: {
     headline: "Remember what matters.\nOn time.",
     lede: "Silicons set the reminder. Remind keeps the clock. See what is coming up, follow each delivery, and give the right accounts a view.",
