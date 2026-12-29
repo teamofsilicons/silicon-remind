@@ -33,5 +33,5 @@ export const reads = {
   webhooks: (scope: Scope): Read<{ items: Subscription[] }> => ({ key: ["remind", scope, "webhooks"], path: "/webhooks" }),
   ting: (scope: Scope): Read<Ting> => ({ key: ["remind", scope, "ting"], path: "/ting" }),
   environments: (retired: boolean): Read<PageResult<Environment>> => ({ key: ["remind", "production", "environments", retired], path: "/test-environments", query: { include_deleted: retired }, cursor: "after" }),
-  health: (): Read<unknown> => ({ key: ["remind", "health"], path: "/health/ready" }),
+  health: (): Read<unknown> => ({ key: ["remind", "health"], path: "/readyz" }),
 };

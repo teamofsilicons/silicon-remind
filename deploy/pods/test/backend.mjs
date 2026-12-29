@@ -35,7 +35,7 @@ let turn = 0;
 /** One request in one way, at the copies in turn. `also` looks closer at the answer. */
 async function way(operation, name, status, path, options = {}, also = undefined) {
   const [method] = operation.split(" ");
-  const own = /^\/(api|health|webhook\/)/.test(path) ? path : `/api/v2${path}`;
+  const own = /^\/(api|health|readyz|webhook\/)/.test(path) ? path : `/api/v2${path}`;
   const answer = await call(COPIES[(turn += 1) % 2], method, own, { ...options, headers: { "idempotency-key": randomUUID(), ...options.headers } });
   done.set(operation, new Set([...(done.get(operation) ?? []), name]));
   try {

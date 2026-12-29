@@ -461,9 +461,9 @@ def start_service(cfg):
         started = True
     if not running(cfg, "remind-worker"):
         start(cfg, "remind-worker", [cfg.binary("remind-worker")], env, cfg.worker_port)
-    wait_until(lambda: ready(f"{cfg.api_url}/health/ready"), 30, "remind-api", cfg.dir / "logs/remind-api.log",
+    wait_until(lambda: ready(f"{cfg.api_url}/readyz"), 30, "remind-api", cfg.dir / "logs/remind-api.log",
                lambda: running(cfg, "remind-api"))
-    wait_until(lambda: ready(f"http://127.0.0.1:{cfg.worker_port}/health/ready"), 30, "remind-worker",
+    wait_until(lambda: ready(f"http://127.0.0.1:{cfg.worker_port}/readyz"), 30, "remind-worker",
                cfg.dir / "logs/remind-worker.log", lambda: running(cfg, "remind-worker"))
     return started
 

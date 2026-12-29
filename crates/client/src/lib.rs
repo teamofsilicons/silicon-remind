@@ -94,12 +94,12 @@ impl Mutation {
     pub fn new() -> Self {
         Self(Uuid::now_v7().to_string())
     }
-    /// Adopts a caller-chosen key (16 to 255 visible ASCII characters).
+    /// Adopts a caller-chosen key (8 to 255 visible ASCII characters).
     pub fn with_key(key: impl Into<String>) -> Result<Self> {
         let key = key.into();
-        if !(16..=255).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        if !(8..=255).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Error::Invalid(
-                "an idempotency key must contain 16 to 255 visible ASCII characters".into(),
+                "an idempotency key must contain 8 to 255 visible ASCII characters".into(),
             ));
         }
         Ok(Self(key))
@@ -118,4 +118,18 @@ impl Default for Mutation {
 /// Whether a value is a test environment key: 32 ASCII letters and digits.
 pub fn is_test_environment_key(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Mutation;
+
+    #[test]
+    fn mutation_key_matches_api_length_bounds() {
+        assert!(Mutation::with_key("1234567").is_err());
+        assert!(Mutation::with_key("12345678").is_ok());
+        assert!(Mutation::with_key("a".repeat(255)).is_ok());
+        assert!(Mutation::with_key("a".repeat(256)).is_err());
+        assert!(Mutation::with_key("has space").is_err());
+    }
 }

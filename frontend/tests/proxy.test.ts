@@ -145,6 +145,8 @@ test("a service that cannot be reached is a 502 in the kit's error shape", async
 });
 
 test("health checks go to the service's root, everything else under its versioned base", () => {
-  assert.equal(serviceUrl("http://api:8080/api/v2", "/health/ready"), "http://api:8080/health/ready");
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/readyz"), "http://api:8080/readyz");
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/healthz"), "http://api:8080/healthz");
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/health"), "http://api:8080/health");
   assert.equal(serviceUrl("http://api:8080/api/v2", "/schedules/1"), "http://api:8080/api/v2/schedules/1");
 });
