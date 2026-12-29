@@ -14,11 +14,11 @@ the site. To change a page, edit `docs/`, not this folder.
 
 1. Every Markdown file in `docs/` becomes a page, except `docs/history/` and `docs/migration/`, which stay in the
    repository. Links between guides become links between pages, and links to code go to GitHub.
-2. It adds the search index ([search.js](search.js) uses it), `openapi.yaml`, `install.sh`, the sitemap and the styles.
+2. It adds `llms.txt`, the search index ([search.js](search.js) uses it), `openapi.yaml`, `install.sh`, the sitemap and the styles.
 3. It calls [scripts/package-public-source.py](../scripts/package-public-source.py), which packs the source of the two
    public crates. The backend's source is never included.
 
-[check.mjs](check.mjs) then opens every page and fails when a link inside the site leads nowhere.
+[check.mjs](check.mjs) then opens every page and `llms.txt`, and fails when a link inside the site leads nowhere.
 
 ## Run and test it
 

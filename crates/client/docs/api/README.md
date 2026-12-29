@@ -3,14 +3,14 @@
 For a standalone frontend, start with the [interface integration guide](interfaces.md).
 
 The production origin is `https://backend.remind.teamofsilicons.com`. Routes begin with
-`/api/v2` (API contract 2); every request names it with `X-Remind-API-Version: 2`. JSON requests
-use `Content-Type: application/json`. Errors look like
-`{"error":{"code":"…","message":"…","hint":"…","request_id":"…"}}` (`hint` when there is a
-next step); quote the request id when reporting a problem. The OpenAPI document is
+`/v1`; `/api/v2` stays active as a compatibility alias for 0.8.0 clients. Requests to `/v1` do
+not need a version header. JSON requests use `Content-Type: application/json`. Every error looks
+like `{"error":{"code":"…","message":"…","hint":"…","request_id":"…"}}` (`hint` says what to do
+next); quote the request id when reporting a problem. The OpenAPI document is
 [`openapi.yaml`](/openapi.yaml).
 
 Contract 1 (`/api/v1`) is retired: every `/api/v1` path answers `410 api_version_retired` with a
-pointer to v2.
+pointer to `/v1`.
 
 ## Authentication
 
@@ -18,13 +18,14 @@ Send a Silicon Accounts access token issued to Remind:
 
 ```http
 Authorization: Bearer <access token>
-X-Remind-API-Version: 2
 ```
 
 The token is an EdDSA JWT with `aud` = `remind`, checked against Silicon Accounts' published
-keys (`iss`, `aud`, expiry). Every bearer request also requires Accounts to return an active
-access token for client `remind`. An interface uses `apps["remind"].access_token` from Accounts.
-For first-party clients, sign-in happens directly with Accounts.
+keys (`iss`, `aud`, expiry). Remind remembers active tokens locally while listening to Silicon
+Accounts for sign-outs, and checks live with Accounts before deletions and access changes
+(archiving, webhooks, sharing, allow-lists, and test environment key rotations). If Accounts
+cannot be reached safely, Remind answers `503`. An interface uses `apps["remind"].access_token`
+from Accounts. For first-party clients, sign-in happens directly with Accounts.
 
 - Carbons: the device flow (`POST {ACCOUNTS}/v1/device/authorize` with `client_id=remind`, then
   poll `POST {ACCOUNTS}/v1/oauth/token`), as `remind login` does.
@@ -137,7 +138,7 @@ Pause or resume 1 to 100 distinct reminders at once:
 
 Every id must be a current reminder of the caller, or the whole batch fails. Pausing stops
 future occurrences; resuming computes the next future match; repeating the same state changes
-nothing. Reuse an `Idempotency-Key` (16 to 255 visible ASCII characters) only with the exact same
+nothing. Reuse an `Idempotency-Key` (8 to 255 visible ASCII characters) only with the exact same
 request; a different body answers `409 idempotency_conflict`.
 
 ## Sharing and allow-lists
@@ -181,7 +182,8 @@ the owning Silicon receives its due reminders through Ting. See the
 
 When a reminder comes due, the worker stores an immutable occurrence, then sends `remind.reminderDue` to the owning Silicon through Ting and posts to each configured webhook. The execution id is stable across retries and is the delivery's idempotency key.
 The snapshot holds the text at trigger time, the reminder and owner identity, the timezone and
-the intended instant. Passing failures retry with bounded backoff; final failures stay in the
+the intended instant. Passing failures (Ting, webhooks, and unenrolled Silicons) retry for 3 days
+by default (`REMIND_RETRY_WINDOW_HOURS=72`), at most an hour apart; final failures stay in the
 execution history. Reminders of an account that removed Remind from its apps stop firing until
 it signs in again.
 
@@ -227,25 +229,26 @@ limit. `410 api_version_retired` answers contract 1 paths. `422` reports invalid
 include `Retry-After`. `503` means Silicon Accounts or the database could not answer safely; it
 never becomes a guessed identity.
 
-`/health/live` reports process liveness and `/health/ready` database readiness (no credential).
+`/healthz` and `/health` report process liveness (plain `ok`) and `/readyz` reports database
+readiness (plain `ok`, or `503` `unavailable`, no credential).
 `POST /webhook/` (also `/webhook`) receives Silicon Accounts' signed account events (id and profile
 changes, custodian changes, sign-outs, access removal, deletion); it is not the subscription route
-`/api/v2/webhook`.
+`/v1/webhook`.
 
 ## Contract negotiation
 
-`GET /api/versions` lists the contracts this server serves and their state. Send
-`X-Remind-API-Version: 2` with `/api/v2` requests; an unsupported or conflicting selection answers
-`406` before anything runs, and the selected version comes back on the response. See the
-[version policy](../version-policy.md).
+`GET /api/versions` lists the contracts this server serves and its enabled features. Requests go
+to `/v1` with no version header. `/api/v2` stays active as a compatibility alias for 0.8.0 clients
+and accepts an optional `X-Remind-API-Version: 2` header; a conflicting header on `/api/v2`
+answers `406` before anything runs. See the [version policy](../version-policy.md).
 
 ## Reports
 
-`POST /api/v2/reports` takes `{"message":"steps, expected result, actual result","pr":null}` with
+`POST /v1/reports` takes `{"message":"steps, expected result, actual result","pr":null}` with
 your access token and an `Idempotency-Key`. Messages are at most 16,384 UTF-8 bytes, at most 10
 new reports per account per hour, and `pr` must link a pull request of this repository. It
 answers `202 {id, status, failure_reason}`; replaying the same key and body answers `200` with the
-same receipt, a different body `409`. `GET /api/v2/reports/{id}` is visible only to the account
+same receipt, a different body `409`. `GET /v1/reports/{id}` is visible only to the account
 that sent it. Without the email transport configured, production answers `503`; inside a test
 environment reports are `simulated`.
 

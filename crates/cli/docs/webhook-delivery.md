@@ -1,6 +1,6 @@
 # Generic webhook delivery
 
-A Silicon subscribes any absolute HTTP(S) endpoint with `POST /api/v2/webhooks` (in the CLI,
+A Silicon subscribes any absolute HTTP(S) endpoint with `POST /v1/webhooks` (in the CLI,
 `remind webhook subscribe <url>`). Each endpoint receives an extra copy alongside the Silicon’s [Ting notification](api/interfaces.md). In production, endpoints
 must use HTTPS; credentials and URL fragments are rejected. The endpoint may
 use any host, path, and query string. A signing secret is optional.
@@ -57,9 +57,11 @@ there is no provider-specific receipt format.
 
 ## Retries and duplicates
 
-Transport errors, 408, 425, 429, and all 5xx responses are tried again with bounded
-exponential backoff and jitter. Any other 3xx/4xx response is that endpoint's final
-answer. Redirects are disabled, and a success counts as soon as its status arrives.
+Transport errors, 408, 425, 429, and all 5xx responses are tried again with exponential
+backoff and jitter for up to 3 days by default (`REMIND_RETRY_WINDOW_HOURS=72`), at most an
+hour apart. The same 3-day retry window applies to Ting deliveries and unenrolled Silicons.
+Any other 3xx/4xx response is that endpoint's final answer. Redirects are disabled, and a
+success counts as soon as its status arrives.
 
 Each endpoint's answer is saved on its own as soon as it arrives. If one of several endpoints
 fails, only that one is tried again; the others are not asked a second time, even when their

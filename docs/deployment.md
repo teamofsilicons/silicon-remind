@@ -3,8 +3,9 @@
 Remind's backend, the API and the worker, runs in the Team of Silicons cluster on AWS. Its pages, the web and the
 documentation site, run on Vercel. Public names:
 
-- `https://backend.remind.teamofsilicons.com` (AWS): the API (`/api/*`, `/health/*`) and the Silicon Accounts app
-  webhook (`/webhook/`).
+- `https://backend.remind.teamofsilicons.com` (AWS): the API (`/v1/*`, `/api/v2/*`,
+  `/api/versions`, `/healthz`, `/health`, `/readyz`) and the Silicon Accounts app webhook
+  (`/webhook/`).
 - `https://remind.teamofsilicons.com` (Vercel): the web, which signs Carbons in on the Silicon Accounts pages and calls
   the API from its own server code.
 - `https://docs.remind.teamofsilicons.com` (Vercel): these docs.
@@ -19,11 +20,13 @@ Remind is the app `remind` at both. At Silicon Accounts its sign-in setup must h
 - `device_flow: true` (Carbons' `remind login`) and `public_client: true` (the CLI exchanges Silicons' short-lived
   tokens and refreshes with `client_id=remind` alone; it never holds the secret).
 
-Its app webhook is `https://backend.remind.teamofsilicons.com/webhook/`, with `custodian_change` picked besides the
-default events. The app secret and the webhook secret go into the runtime secret (`REMIND_APP_SECRET`,
-`REMIND_ACCOUNTS_WEBHOOK_SECRET`); the web has the app secret in its Vercel settings. `REMIND_PROOF_ISSUERS` is
-`remind.schedules.read=interface`, so the Silicon Interface can read reminders for an account with a User
-verification proof. The [service-only routes](internal-api.md) describe the webhook.
+The worker opens Silicon Accounts' event stream for live account changes and sign-outs.
+Its app webhook `https://backend.remind.teamofsilicons.com/webhook/` stays active during rollout,
+with `custodian_change` picked besides the default events. The app secret and the webhook secret
+go into the runtime secret (`REMIND_APP_SECRET`, `REMIND_ACCOUNTS_WEBHOOK_SECRET`); the web has
+the app secret in its Vercel settings. `REMIND_PROOF_ISSUERS` is `remind.schedules.read=interface`,
+so the Silicon Interface can read reminders for an account with a User verification proof. The
+[service-only routes](internal-api.md) describe the event stream and webhook.
 
 The Remind listing publishes the [standalone interface guide](api/interfaces.md).
 Interfaces request the app ID `remind` and send its access token to the Accounts API origin listed above.
@@ -56,9 +59,9 @@ Silicon and records a separate outcome for any configured webhook copies.
    watched for 15 minutes and go back together when the server fails ([deploy/README.md](../deploy/README.md)).
 4. **Docs.** Vercel builds `docs-site/` ([vercel.json](../docs-site/vercel.json)) after the merge into `main`.
 
-Migrations are forward-only: rolling back an image does not undo them. Check public `/health/ready`,
-`GET /api/versions` (`"current": 2`), a Silicon signing in with `remind login` and creating a reminder, and its
-custodian seeing it on the web.
+Migrations are forward-only: rolling back an image does not undo them. Check public `/readyz`
+(plain `ok`), `GET /api/versions`, a Silicon signing in with `remind login` and creating a
+reminder, and its custodian seeing it on the web.
 
 The [parallel deployment record](migration/parallel-production.md) describes the introduction of the Accounts API.
 

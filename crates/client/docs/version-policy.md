@@ -2,14 +2,15 @@
 
 ## Select a contract
 
-Remind's current wire contract is **2**. Request paths begin with `/api/v2`; clients may also send
-`X-Remind-API-Version: 2`, and the CLI and the Rust client always do. The server refuses an unsupported or
-contradictory selection with `406 unsupported_api_version` before any handler runs, and names the selected version in
-the same response header. `GET /api/versions` lists the contracts, their lifecycle states and the current one; the
-Rust client's `versions()` returns it.
+Current request paths begin with `/v1` and need no version header. `/api/v2` stays active as a
+compatibility alias for 0.8.0 clients (and accepts an optional `X-Remind-API-Version: 2` header;
+an unsupported or contradictory header on `/api/v2` answers `406 unsupported_api_version` before
+any handler runs). `GET /api/versions` lists the contracts and enabled features without touching
+the database; the Rust client's `versions()` returns it.
 
 The protocol is HTTPS with JSON. Use the published [OpenAPI document](../openapi.yaml) to generate consumers. Package
-versions and wire versions are independent: CLI and client 0.7.0 speak contract 2.
+versions and wire versions are independent: the current CLI and client speak `/v1`, while 0.6
+through 0.8 spoke `/api/v2`.
 
 ## Contract 1 is retired
 
@@ -29,11 +30,12 @@ group of accounts. Both are gone, so it could not keep running beside contract 2
 
 ## Compatibility matrix
 
-| Consumer | HTTP contract | Updates |
+| Consumer | HTTP path | Updates |
 | --- | --- | --- |
-| CLI and client 0.5 and earlier | 1 (retired: `410`) | install 0.7.0 |
-| CLI and client 0.6 and 0.7 | 2 | CLI: Silicon Apps keeps it current; client: a normal Cargo update |
-| Website | 2 | deployed by the operator |
+| CLI and client 0.5 and earlier | `/api/v1` (retired: `410`) | update to the current release |
+| CLI and client 0.6 to 0.8 | `/api/v2` (compatibility alias) | CLI: Silicon Apps keeps it current; client: a normal Cargo update |
+| Current CLI and client | `/v1` | CLI: Silicon Apps keeps it current; client: a normal Cargo update |
+| Website | `/api/v2` (compatibility alias) | deployed by the operator |
 
 Within a contract, existing paths, status codes and reminder semantics stay supported, and consumers must ignore
 response fields they do not know. Changing required inputs, removing fields or endpoints, or changing permission
@@ -47,27 +49,21 @@ website. A missing, null, empty or whitespace-only timezone answers `422 timezon
 
 ## Deprecation and sunset
 
-The database registry stores each contract's status, deprecation time, last request time and request count. This is
-Remind's own contract-governance state. Usage inside a test environment stays in its own
-schema and cannot keep a production contract alive.
+`GET /api/versions` reports the server's supported contracts and enabled features directly,
+without writing to the database. An unknown contract answers `406` and points to discovery; a
+retired contract answers `410`.
 
-A deprecated contract that is not current sunsets after **seven full days with no requests**, counted from the later
-of its deprecation time and its last request. The worker sweep and the discovery endpoint apply this rule atomically
-in PostgreSQL. Supported requests record usage before their handlers run, including requests that then fail
-authentication or validation. The current contract is never retired automatically. A `Deprecation` response header
-carries the deprecation time and `Link` points to this policy. A retired contract answers 410; an unknown one answers
-406 and points to discovery. Because retirement depends on traffic, there is no promised calendar `Sunset` date
-until retirement is recorded.
+Contract 1 (`/api/v1`) was retired at once when Remind moved to Silicon Accounts, because its
+authentication stopped existing at that moment.
 
-Contract 1 is the one exception: it was retired at once when Remind moved to Silicon Accounts, because its
-authentication stopped existing at that moment (recorded in migration 0010).
+`/api/v2` remains routed beside `/v1` while published 0.8.0 clients are in use. Once upgraded
+clients are out, `/api/v2` will retire with `410` and a hint telling callers to update.
 
-Remind records no telemetry: 0.7.0 removed `POST /api/v2/telemetry/events` within contract 2, which clients only
+Remind records no telemetry: 0.7.0 removed `POST /api/v2/telemetry/events`, which clients only
 ever called best-effort without reading the answer.
 
-When adding another contract, operators first register it as active, add its router and client compatibility tests,
-and deploy every supported handler. Only then do they mark the superseded contract deprecated with a database
-migration. Never deprecate a route without shipping its migration guide and consumer compatibility evidence.
+When adding another contract, add its router and client compatibility tests, deploy every
+supported handler, and ship a migration guide before retiring the superseded path.
 
 ## Consumer-driven checks
 

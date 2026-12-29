@@ -4,9 +4,9 @@ Add `remind` to the interface’s app IDs in Silicon Accounts. After sign-in, ta
 
 | Connection | Value |
 | --- | --- |
-| Production base | `https://backend.remind.teamofsilicons.com/api/v2` |
+| Production base | `https://backend.remind.teamofsilicons.com/v1` (`/api/v2` remains as a compatibility alias) |
 | Authentication | `Authorization: Bearer <Remind access token>` |
-| Contract | `X-Remind-API-Version: 2`. Discover versions at `GET https://backend.remind.teamofsilicons.com/api/versions`. |
+| Contract | Routes live under `/v1` (no version header needed). Discover versions and features at `GET https://backend.remind.teamofsilicons.com/api/versions`. |
 | JSON and browser access | Set `Content-Type: application/json` when sending JSON. Cross-origin requests support preflight and explicit bearer authentication with `credentials: "omit"`. |
 | Full request and response schemas | [OpenAPI 3.1](/openapi.yaml) and the [HTTP reference](README.md) |
 
@@ -15,10 +15,10 @@ Add `remind` to the interface’s app IDs in Silicon Accounts. After sign-in, ta
 This browser example uses the sign-in result already held by the interface. Keep tokens out of URLs, logs and storage shared with other origins. The example schedules a single reminder at the next 09:00 in Kolkata. Keep the generated creation key with the submitted form until the outcome is known.
 
 ```js
-const base = 'https://backend.remind.teamofsilicons.com/api/v2';
+const base = 'https://backend.remind.teamofsilicons.com/v1';
 const token = signIn.apps.remind.access_token;
 async function remind(path, { method = 'GET', body, key } = {}) {
-  const headers = { Authorization: `Bearer ${token}`, 'X-Remind-API-Version': '2' };
+  const headers = { Authorization: `Bearer ${token}` };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (key) headers['Idempotency-Key'] = key;
   const res = await fetch(base + path, {
@@ -77,6 +77,6 @@ At the due time, Remind sends `remind.reminderDue` to the owner’s immutable UU
 ## Pagination, retries and errors
 
 - Lists return `items` and `next_cursor`. For reminders and history pass that cursor as `cursor`, preserving all filters. For visible Silicons and test environments pass it as `after`. A null cursor ends the list. Page sizes are 1–100 where `limit` is accepted.
-- Create, edit and bulk-update reminders and submit reports with an `Idempotency-Key` of 16–255 visible ASCII characters. Reuse the same key and body after a timeout. A different body with that key returns `409`. For a webhook creation or an environment mutation with an uncertain result, read the current state before repeating it.
+- Create, edit and bulk-update reminders and submit reports with an `Idempotency-Key` of 8–255 visible ASCII characters. Reuse the same key and body after a timeout. A different body with that key returns `409`. For a webhook creation or an environment mutation with an uncertain result, read the current state before repeating it.
 - The API admits up to 300 authenticated requests per account per minute per API process. Directory resolution has a separate budget of 30 per account per minute. Reports allow 10 per hour. On `429`, honor `Retry-After` when present. On `503`, back off and retry using the original mutation key.
-- Every bearer request checks the signature, audience, issuer and validity interval and requires live Accounts introspection for an active `access_token` belonging to `remind`. On `401`, reacquire the app token through the interface’s Accounts session or offer sign-in. On `403`, keep the operation unavailable. A private reminder outside the caller’s view returns `404`. `422` indicates invalid input. Read `error.code`, `error.message`, optional `error.hint` and `error.request_id` when displaying or reporting failures.
+- Every bearer request checks the signature, audience, issuer and validity interval against Silicon Accounts' keys, remembers active tokens while receiving sign-out events, and checks live with Accounts before deletions and access changes. On `401`, reacquire the app token through the interface’s Accounts session or offer sign-in. On `403`, keep the operation unavailable. A private reminder outside the caller’s view returns `404`. `422` indicates invalid input. Read `error.code`, `error.message`, `error.hint` and `error.request_id` when displaying or reporting failures.

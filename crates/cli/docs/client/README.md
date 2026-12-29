@@ -7,12 +7,13 @@ is built only on this crate, so everything the CLI does, your program can do.
 
 ```toml
 [dependencies]
-silicon-remind-client = "0.7"
+silicon-remind-client = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Rust 1.98 or newer. Version 0.6 speaks Remind's API contract 2 (`/api/v2`) and signs in with
-Silicon Accounts; 0.5 and earlier spoke the retired contract 1.
+Rust 1.98 or newer. The current client calls `/v1` and signs in with Silicon Accounts; 0.6
+through 0.8 called `/api/v2` (still accepted by the server), and 0.5 and earlier spoke the
+retired `/api/v1` contract.
 
 ## Two parts
 
@@ -135,7 +136,7 @@ methods only: `reminders`, `reminder`, `executions`, `silicons` and `me`. See
 serialize tokens into ordinary logs. Inside a test environment you stay the account you signed
 in as: `with_test_environment` keeps the credential and only adds the key.
 
-`Mutation::new()` makes a unique idempotency key; `Mutation::with_key` adopts your own (16 to 255
+`Mutation::new()` makes a unique idempotency key; `Mutation::with_key` adopts your own (8 to 255
 visible ASCII characters). Reuse the same `Mutation` when retrying the exact same create, edit,
 status change or report after an uncertain failure. The client sends each call once; retrying is
 your decision.
@@ -212,7 +213,7 @@ Managing environments needs a client without a key (`Error::Invalid` otherwise);
 Every error has `code()`, `message()`, `hint()`, `status()` and `request_id()`, and
 `is_transient()` says whether a later retry may work.
 
-- `Error::Api` is Remind's own error body `{"error":{"code","message","hint"?,"request_id"}}`
+- `Error::Api` is Remind's own error body `{"error":{"code","message","hint","request_id"}}`
   with the HTTP status and `retry_after`. 401: no or ended sign-in (`token_revoked`,
   `token_expired`, `account_deleted`, `token_wrong_audience`…); 403: not allowed
   (`not_reminder_owner`, `silicon_only`, `not_custodian`…); 404 also hides what you cannot see;
@@ -225,7 +226,8 @@ Every error has `code()`, `message()`, `hint()`, `status()` and `request_id()`, 
 
 ## Versions and reports
 
-`versions()` reads `/api/versions`; every request names contract 2 (`X-Remind-API-Version: 2`).
+`versions()` reads `/api/versions`, `health(false)` reads `/healthz`, `health(true)` reads
+`/readyz`, and API requests go to `/v1` with no version header.
 See the [version policy](../version-policy.md). `report` and `report_status` send and track a
 bug report; see [bug reports](../diagnostics.md). Remind records no telemetry: `with_telemetry`
 and `track` are deprecated and do nothing.
