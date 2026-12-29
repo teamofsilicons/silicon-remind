@@ -16,7 +16,7 @@ use crate::domain::is_valid_global_silicon_id;
 
 use super::{
     error::RepositoryError,
-    models::{ActorType, AuditContext, IdempotencyContext, Page, StoredIdempotentResponse},
+    models::{ActorType, IdempotencyContext, Page, StoredIdempotentResponse},
 };
 
 mod delivery;
@@ -25,7 +25,7 @@ mod lifecycle;
 mod retention;
 mod schedules;
 
-pub use delivery::{RenewedLease, WebhookAnswer};
+pub use delivery::{Claim, NextDue, Outcome, RenewedLease, Room, Settled, WebhookAnswer};
 pub(crate) use lifecycle::{
     OwnerCleanup, cleanup_owner_data, insert_internal_event_receipt, mark_internal_event_processed,
     validate_internal_event,
@@ -53,12 +53,6 @@ const EXECUTION_COLUMNS: &str = "\
     e.status, e.ting_status, e.webhook_status, e.attempt_count, e.next_attempt_at, e.attempted_at, \
     e.delivered_at, e.hook_event_id, e.failure_reason, e.lease_owner, \
     e.lease_expires_at, e.created_at, e.updated_at";
-
-const EXECUTION_RETURNING_COLUMNS: &str = "\
-    id, schedule_id, org_id, silicon_id, schedule_version, schedule_kind, \
-    scheduled_for, reminder_text AS text, timezone, status, ting_status, webhook_status, attempt_count, \
-    next_attempt_at, attempted_at, delivered_at, hook_event_id, \
-    failure_reason, lease_owner, lease_expires_at, created_at, updated_at";
 
 const DESTINATION_COLUMNS: &str = "\
     d.id, d.org_id, d.owner_principal_id, d.silicon_id, d.endpoint_url_ciphertext, \
@@ -257,37 +251,6 @@ async fn complete_idempotency(
     if result.rows_affected() != 1 {
         return Err(RepositoryError::IdempotencyIncomplete);
     }
-    Ok(())
-}
-
-/// Appends one audit record. `org_id` is set only for rows that still carry an
-/// organization from before the move to Silicon Accounts.
-pub(crate) async fn append_audit(
-    transaction: &mut Transaction<'_, Postgres>,
-    org_id: Option<&str>,
-    context: &AuditContext,
-    action: &str,
-    resource_type: &str,
-    resource_id: Option<String>,
-    metadata: Value,
-) -> Result<(), RepositoryError> {
-    sqlx::query(
-        "INSERT INTO audit_records (\
-             id, org_id, actor_type, actor_id, action, resource_type, \
-             resource_id, request_id, metadata\
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(org_id)
-    .bind(context.actor_type.as_str())
-    .bind(&context.actor_id)
-    .bind(action)
-    .bind(resource_type)
-    .bind(resource_id)
-    .bind(&context.request_id)
-    .bind(metadata)
-    .execute(&mut **transaction)
-    .await?;
     Ok(())
 }
 

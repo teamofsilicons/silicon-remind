@@ -4,9 +4,7 @@ use chrono::{DateTime, Utc};
 
 use crate::infrastructure::{
     crypto::{EncryptedSecret, SecretCipherKeyring, stored_destination_associated_data},
-    postgres::{
-        ActorType, AuditContext, HookDestinationRewrap, HookDestinationRow, PostgresRepository,
-    },
+    postgres::{HookDestinationRewrap, HookDestinationRow, PostgresRepository},
 };
 
 /// Rows permanently removed during one retention sweep.
@@ -36,17 +34,13 @@ pub struct RetentionResult {
 pub async fn sweep(
     repository: &PostgresRepository,
     encryption: &SecretCipherKeyring,
-    worker_id: &str,
     now: DateTime<Utc>,
     limit: u32,
 ) -> anyhow::Result<RetentionResult> {
-    let destinations_rewrapped =
-        rewrap_destinations(repository, encryption, worker_id, limit).await?;
-    let schedule_purge = repository
-        .purge_expired_schedules(now, limit, worker_id)
-        .await?;
+    let destinations_rewrapped = rewrap_destinations(repository, encryption, limit).await?;
+    let schedule_purge = repository.purge_expired_schedules(now, limit).await?;
     let hook_destinations = repository
-        .purge_expired_hook_destinations(now, limit, worker_id)
+        .purge_expired_hook_destinations(now, limit)
         .await?;
     let idempotency_records = repository.purge_expired_idempotency(now, limit).await?;
     Ok(RetentionResult {
@@ -62,21 +56,15 @@ pub async fn sweep(
 async fn rewrap_destinations(
     repository: &PostgresRepository,
     encryption: &SecretCipherKeyring,
-    worker_id: &str,
     limit: u32,
 ) -> anyhow::Result<u64> {
     let rows = repository
         .list_hook_destinations_for_rewrap(encryption.current_version(), limit)
         .await?;
-    let audit = AuditContext {
-        actor_type: ActorType::System,
-        actor_id: worker_id.to_owned(),
-        request_id: None,
-    };
     let mut changed = 0_u64;
     for row in rows {
         let rewrap = reencrypt_destination(encryption, &row)?;
-        if repository.rewrap_hook_destination(&rewrap, &audit).await? {
+        if repository.rewrap_hook_destination(&rewrap).await? {
             changed = changed.saturating_add(1);
         }
     }

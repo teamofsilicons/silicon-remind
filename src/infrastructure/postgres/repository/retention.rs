@@ -6,13 +6,8 @@ use serde_json::json;
 use sqlx::{FromRow, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{
-    PostgresRepository, append_audit, row_count, validate_worker_id, validate_worker_limit,
-};
-use crate::infrastructure::postgres::{
-    error::RepositoryError,
-    models::{ActorType, AuditContext, SchedulePurgeResult},
-};
+use super::{PostgresRepository, row_count, validate_worker_limit};
+use crate::infrastructure::postgres::{error::RepositoryError, models::SchedulePurgeResult};
 
 /// The deleted-reminder ledger keeps the newest records up to this bound.
 pub(crate) const DELETED_REMINDER_LEDGER_LIMIT: u32 = 100_000;
@@ -38,15 +33,6 @@ struct PurgeScheduleRow {
     purge_reason: String,
 }
 
-#[derive(Debug, FromRow)]
-struct PurgeHookDestinationRow {
-    id: Uuid,
-    org_id: Option<String>,
-    silicon_id: String,
-    disabled_at: DateTime<Utc>,
-    purge_after: DateTime<Utc>,
-}
-
 impl PostgresRepository {
     /// Permanently deletes archived schedules whose 45-day deadline has passed,
     /// with their execution history, in a bounded batch. Each one first gets a
@@ -60,10 +46,8 @@ impl PostgresRepository {
         &self,
         now: DateTime<Utc>,
         limit: u32,
-        worker_id: &str,
     ) -> Result<SchedulePurgeResult, RepositoryError> {
         validate_worker_limit(limit)?;
-        validate_worker_id(worker_id)?;
         let mut transaction = self.pool.begin().await?;
         // All purge workers serialize capture, ledger insertion, deletion and
         // trimming under one transaction-scoped lock.
@@ -98,13 +82,8 @@ impl PostgresRepository {
         .bind(i64::from(limit))
         .fetch_all(&mut *transaction)
         .await?;
-        let audit = AuditContext {
-            actor_type: ActorType::System,
-            actor_id: worker_id.to_owned(),
-            request_id: None,
-        };
         for candidate in &candidates {
-            write_deleted_reminder(&mut transaction, candidate, now, &audit).await?;
+            write_deleted_reminder(&mut transaction, candidate, now).await?;
         }
         let logged = row_count(candidates.len())?;
         let ids = candidates
@@ -143,56 +122,21 @@ impl PostgresRepository {
         &self,
         now: DateTime<Utc>,
         limit: u32,
-        worker_id: &str,
     ) -> Result<u64, RepositoryError> {
         validate_worker_limit(limit)?;
-        validate_worker_id(worker_id)?;
-        let mut transaction = self.pool.begin().await?;
-        let candidates = sqlx::query_as::<_, PurgeHookDestinationRow>(
-            "SELECT id, org_id, silicon_id, disabled_at, purge_after FROM hook_destinations \
-             WHERE purge_after IS NOT NULL AND purge_after <= $1 \
-             ORDER BY purge_after, id FOR UPDATE SKIP LOCKED LIMIT $2",
+        let deleted = sqlx::query(
+            "WITH expired AS (\
+                 SELECT id FROM hook_destinations \
+                 WHERE purge_after IS NOT NULL AND purge_after <= $1 \
+                 ORDER BY purge_after, id FOR UPDATE SKIP LOCKED LIMIT $2\
+             ) \
+             DELETE FROM hook_destinations d USING expired WHERE d.id = expired.id",
         )
         .bind(now)
         .bind(i64::from(limit))
-        .fetch_all(&mut *transaction)
+        .execute(&self.pool)
         .await?;
-        let audit = AuditContext {
-            actor_type: ActorType::System,
-            actor_id: worker_id.to_owned(),
-            request_id: None,
-        };
-        for candidate in &candidates {
-            append_audit(
-                &mut transaction,
-                candidate.org_id.as_deref(),
-                &audit,
-                "hook_destination.purged",
-                "hook_destination",
-                Some(candidate.id.to_string()),
-                json!({
-                    "silicon_id": candidate.silicon_id,
-                    "disabled_at": candidate.disabled_at,
-                    "purge_after": candidate.purge_after,
-                }),
-            )
-            .await?;
-        }
-        let ids = candidates
-            .iter()
-            .map(|candidate| candidate.id)
-            .collect::<Vec<_>>();
-        let deleted = if ids.is_empty() {
-            0
-        } else {
-            sqlx::query("DELETE FROM hook_destinations WHERE id = ANY($1)")
-                .bind(&ids)
-                .execute(&mut *transaction)
-                .await?
-                .rows_affected()
-        };
-        transaction.commit().await?;
-        Ok(deleted)
+        Ok(deleted.rows_affected())
     }
 
     /// Deletes expired idempotency responses in a bounded, multi-worker-safe batch.
@@ -226,16 +170,14 @@ async fn write_deleted_reminder(
     transaction: &mut Transaction<'_, Postgres>,
     candidate: &PurgeScheduleRow,
     purged_at: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> Result<(), RepositoryError> {
     let record_text = deleted_reminder_record_text(candidate, purged_at);
-    let ledger_id = sqlx::query_scalar::<_, i64>(
+    sqlx::query(
         "INSERT INTO deleted_reminders (\
              schedule_id, org_id, owner_principal_id, silicon_id, reminder_text, \
              schedule_kind, cron_expression, timezone, last_triggered_at, \
              created_at, archived_at, purge_after, purged_at, purge_reason, record_text\
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
-         RETURNING id",
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
     )
     .bind(candidate.id)
     .bind(&candidate.org_id)
@@ -252,21 +194,9 @@ async fn write_deleted_reminder(
     .bind(purged_at)
     .bind(&candidate.purge_reason)
     .bind(record_text)
-    .fetch_one(&mut **transaction)
+    .execute(&mut **transaction)
     .await?;
-    append_audit(
-        transaction,
-        candidate.org_id.as_deref(),
-        audit,
-        "schedule.purged",
-        "schedule",
-        Some(candidate.id.to_string()),
-        json!({
-            "deleted_reminder_id": ledger_id,
-            "purge_reason": candidate.purge_reason,
-        }),
-    )
-    .await
+    Ok(())
 }
 
 /// One JSON line per deleted reminder. Version 1.1 adds the owner's Silicon

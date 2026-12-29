@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{ActorType, AuditContext, PostgresRepository, migrate};
+use super::{PostgresRepository, Room, migrate};
 use crate::{
     application::ports::Clock,
     domain::{Actor, ActorKind},
@@ -56,14 +56,6 @@ pub(super) struct FixedClock(pub(super) DateTime<Utc>);
 impl Clock for FixedClock {
     fn now(&self) -> DateTime<Utc> {
         self.0
-    }
-}
-
-pub(super) fn service_audit() -> AuditContext {
-    AuditContext {
-        actor_type: ActorType::Service,
-        actor_id: "repository-test".to_owned(),
-        request_id: Some("req_repository_test".to_owned()),
     }
 }
 
@@ -243,20 +235,28 @@ pub(super) async fn materialize_schedule(
         .into_iter()
         .find(|schedule| schedule.id == schedule_id)
         .ok_or_else(|| anyhow::anyhow!("due schedule was not locked"))?;
-    let outcome = repository
-        .materialize_locked_occurrence(
-            &mut transaction,
-            &schedule,
-            Uuid::now_v7(),
-            now,
-            next_run_at,
-            &service_audit(),
-        )
+    let inserted = repository
+        .materialize_locked_occurrences(&mut transaction, &[(&schedule, next_run_at)], now)
         .await?;
     transaction.commit().await?;
-    assert!(outcome.inserted);
-    Ok(outcome.execution)
+    assert_eq!(inserted, 1);
+    Ok(sqlx::query_as(
+        "SELECT *, reminder_text AS text FROM executions \
+         WHERE schedule_id = $1 AND scheduled_for = $2",
+    )
+    .bind(schedule_id)
+    .bind(schedule.next_run_at)
+    .fetch_one(repository.pool())
+    .await?)
 }
+
+/// Room for more than any test has.
+pub(super) const ROOM: Room = Room {
+    quick: 100,
+    webhooks: 100,
+    each_owner: 100,
+    busy: Vec::new(),
+};
 
 pub(super) async fn claim_execution(
     repository: &PostgresRepository,
@@ -268,11 +268,13 @@ pub(super) async fn claim_execution(
             "execution-test-worker",
             now,
             std::time::Duration::from_secs(300),
-            100,
+            &ROOM,
         )
         .await?;
     anyhow::ensure!(
-        claimed.iter().any(|execution| execution.id == execution_id),
+        claimed
+            .iter()
+            .any(|claim| claim.execution.id == execution_id),
         "materialized execution was not claimed"
     );
     Ok(())

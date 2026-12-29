@@ -5,7 +5,7 @@
  * The server persists each random refresh operation and the current session across processes. The keeper's tab
  * lock reduces duplicate work; durable server state provides correctness after retries, restarts and late cookies.
  */
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useState } from "react";
 import { appConfig } from "../app.config";
 import type { SessionAccount, SessionView } from "../account";
 import { ApiError } from "../errors";
@@ -19,16 +19,11 @@ const CHANNEL = `${appConfig.appId}:session`;
 
 const SIGNED_OUT: SessionView = { signedIn: false, account: null, expiresAt: null };
 let state: SessionView = SIGNED_OUT;
-const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let refreshing: Promise<SessionView> | null = null;
 let channel: BroadcastChannel | null = null;
 let started = false;
 let signedOutHandler: () => void = () => sendToSignIn("session_ended");
-
-function emit() {
-  for (const listener of listeners) listener();
-}
 
 /** What other tabs hear: the new view, and why a sign-in ended (a sign-out here, or the session running out). */
 interface TabMessage {
@@ -38,7 +33,6 @@ interface TabMessage {
 
 function set(next: SessionView, broadcast: false | TabMessage["reason"] | true = false) {
   state = next;
-  emit();
   schedule();
   if (broadcast) channel?.postMessage({ view: next, ...(typeof broadcast === "string" ? { reason: broadcast } : {}) } satisfies TabMessage);
 }
@@ -125,7 +119,6 @@ export function startSessionKeeper(initial: SessionView): void {
       channel.onmessage = event => {
         const { view, reason } = event.data as TabMessage;
         state = view;
-        emit();
         schedule();
         if (view.signedIn) return;
         // Signed out in another tab: this one follows to the same page; an ended session explains itself.
@@ -141,26 +134,11 @@ export function startSessionKeeper(initial: SessionView): void {
   if (!state.expiresAt || !initial.expiresAt || initial.expiresAt >= state.expiresAt || initial.account?.uuid !== state.account?.uuid) set(initial);
 }
 
-/** What happens when the sign-in turns out to be over (the API proxy answered 401, a refresh was refused). */
-export function setSignedOutHandler(handler: () => void): void {
-  signedOutHandler = handler;
-}
-
 /** Marks the session gone (an API call answered 401) and runs the signed-out handler once. */
 export function markSignedOut(): void {
   if (!state.signedIn) return;
   set(SIGNED_OUT, "session_ended");
   signedOutHandler();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-/** The session as the browser knows it. */
-export function useSessionView(): SessionView {
-  return useSyncExternalStore(subscribe, () => state, () => SIGNED_OUT);
 }
 
 /** A same-site path to come back to, or null (the server checks the same again). */
@@ -171,12 +149,6 @@ export function sameSitePath(value: string | null | undefined): string | null {
 }
 
 const here = () => (typeof window === "undefined" ? "/" : `${window.location.pathname}${window.location.search}`);
-
-/** Starts a sign-in (a full navigation: the hosted pages live on Silicon Accounts), coming back to `returnTo`. */
-export function beginSignIn(returnTo: string = here()): void {
-  const back = sameSitePath(returnTo);
-  window.location.assign(new URL(`/auth/sign-in${back && back !== "/" ? `?return_to=${encodeURIComponent(back)}` : ""}`, window.location.origin).href);
-}
 
 /** The sign-in page with a reason ("session_ended"), coming back here afterwards. */
 export function sendToSignIn(reason: "session_ended", returnTo: string = here()): void {

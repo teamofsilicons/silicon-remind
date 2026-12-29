@@ -1,6 +1,6 @@
 # Remind backend
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -15,7 +15,7 @@ One crate, four programs ([bin/](bin)):
 | --- | --- |
 | `remind-server` | for pods: `serve` is the API and `migrate` updates the database. [deploy/pods](../deploy/pods/README.md) has the image |
 | `remind-worker` | finds due reminders, delivers them, retries, cleans up old ones and mails bug reports |
-| `remind-api` | the same API, as today's server starts it: under `/api/v2`, and Silicon Accounts' webhook on `/webhook/` |
+| `remind-api` | the same API, as today's server starts it: under `/v1` (with `/api/v2` alias), `/healthz`, `/health`, `/readyz`, and Silicon Accounts' webhook on `/webhook/` |
 | `remind-migrate` | updates the database schema, then stops. The API and the worker never do this themselves |
 
 Any number of copies of the API and the worker can run side by side. What they share is in the database.
@@ -26,23 +26,29 @@ Any number of copies of the API and the worker can run side by side. What they s
 
 1. A test key, if sent, must belong to a test environment. Once the caller is signed in too, the request uses that
    environment's own data ([api/handlers/testing.rs](api/handlers/testing.rs)).
-2. Only API version 2 is accepted; version 1 answers 410 ([api/contracts.rs](api/contracts.rs)).
-3. The access token's signature is checked here, then Silicon Accounts is asked whether the token still counts
+2. Requests go to `/v1`; an outer router rewrites `/api/v2` to `/v1` for 0.8.0 clients, and `/api/v1` answers 410
+   ([api/mod.rs](api/mod.rs), [api/middleware.rs](api/middleware.rs)).
+3. `TokenChecker` verifies the access token's signature against Silicon Accounts' keys and caches active tokens while
+   listening for sign-outs; deletions and access changes check live with Accounts, and unreachable Accounts answers 503
    ([api/middleware.rs](api/middleware.rs), [infrastructure/accounts.rs](infrastructure/accounts.rs)). Some apps may read
    for an account with a proof instead of a token.
 4. A handler in [api/handlers/](api/handlers) calls the rules in [application/](application) and [domain/](domain): who
    may read or change what, and when a reminder is next due.
 5. [infrastructure/postgres/](infrastructure/postgres) reads or writes the database.
 
-**A reminder** comes due in the worker ([worker/mod.rs](worker/mod.rs)), which looks twice a second:
+**A reminder** comes due in the worker ([worker/mod.rs](worker/mod.rs)), which sleeps until the earliest due time,
+wakes on PostgreSQL `NOTIFY` (`remind_due`), and checks once a minute for safety:
 
-1. [worker/scheduler.rs](worker/scheduler.rs) writes one execution for the due time and sets the next time, together.
-2. [worker/delivery.rs](worker/delivery.rs) claims the execution for a limited time and sends it to the Silicon's Ting
-   inbox ([infrastructure/ting.rs](infrastructure/ting.rs)) and to its webhooks
-   ([infrastructure/webhook.rs](infrastructure/webhook.rs)). Before each send it asks the database whether the claim is
-   still its own, and extends it. Each answer is saved at once, so a retry goes only to who has not answered. A temporary
-   failure is tried again, with longer and longer waits, up to 8 times.
-3. [worker/retention.rs](worker/retention.rs) removes archived reminders after 45 days.
+1. [worker/scheduler.rs](worker/scheduler.rs) materialises due occurrences in batches and sets each next time together.
+2. [worker/delivery.rs](worker/delivery.rs) claims Ting-only deliveries and webhook deliveries in separate pools (capped
+   per Silicon so slow webhooks never block other Silicons), sends up to 100 Ting notifications in one batch
+   ([infrastructure/ting.rs](infrastructure/ting.rs)), and fans out each reminder's webhooks in parallel
+   ([infrastructure/webhook.rs](infrastructure/webhook.rs)). Each answer is saved at once, so a retry goes only to who
+   has not answered. Transient failures retry for 3 days by default (`REMIND_RETRY_WINDOW_HOURS=72`), at most an hour
+   apart.
+3. [worker/mod.rs](worker/mod.rs) also listens to Silicon Accounts' event stream (`EventReceiver`) so profile changes,
+   custodian changes, sign-outs, access removal and deletions arrive live and catch up after a break.
+4. [worker/retention.rs](worker/retention.rs) removes archived reminders after 45 days.
 
 ## Run and test
 
@@ -93,7 +99,8 @@ environments live in a separate database, one schema each; the tables that manag
 - A receiver can get the same reminder twice when its answer got lost: on the way, or because the worker died before it
   could save it. It should ignore an execution id it has seen.
 - Only Silicons create and change reminders. Carbons (people) read them, and manage sharing and test environments.
-- If Silicon Accounts cannot be reached, requests fail, because every one is checked there.
+- If Silicon Accounts cannot be reached, unknown tokens and live-checked deletions or access changes answer `503`.
+  Remind never guesses an identity.
 - Limits per account: 1,000 kept reminders, archived ones included, 20 webhooks, and 300 requests a minute at all copies
   of the API together ([infrastructure/limits.rs](infrastructure/limits.rs)).
 - Each program opens at most 5 connections to the main database (`REMIND_DATABASE_MAX_CONNECTIONS`) and at most 9 to the

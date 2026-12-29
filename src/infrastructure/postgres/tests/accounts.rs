@@ -3,7 +3,7 @@
 use chrono::Utc;
 use uuid::Uuid;
 
-use super::{claims, fixture_now, seed_account, service_audit, test_database};
+use super::{claims, fixture_now, seed_account, test_database};
 use crate::{
     domain::ActorKind,
     infrastructure::postgres::{NewHookDestination, RepositoryError},
@@ -104,24 +104,20 @@ async fn deliveries_reach_every_subscription_of_the_owner_account() -> anyhow::R
         .bind(legacy)
         .execute(&database.pool)
         .await?;
-    let audit = service_audit();
     let mut ids = Vec::new();
     for key in [primary, legacy] {
         let row = database
             .repository
-            .upsert_hook_destination(
-                &NewHookDestination {
-                    id: Uuid::now_v7(),
-                    owner_key: key,
-                    silicon_id: "si:multi".to_owned(),
-                    endpoint_url_ciphertext: vec![1],
-                    endpoint_url_nonce: [2; 12],
-                    signing_secret_ciphertext: vec![3],
-                    signing_secret_nonce: [4; 12],
-                    encryption_key_version: 1,
-                },
-                &audit,
-            )
+            .upsert_hook_destination(&NewHookDestination {
+                id: Uuid::now_v7(),
+                owner_key: key,
+                silicon_id: "si:multi".to_owned(),
+                endpoint_url_ciphertext: vec![1],
+                endpoint_url_nonce: [2; 12],
+                signing_secret_ciphertext: vec![3],
+                signing_secret_nonce: [4; 12],
+                encryption_key_version: 1,
+            })
             .await?;
         assert_eq!((row.aad_version, row.org_id.as_deref()), (2, None));
         ids.push(row.id);
@@ -145,14 +141,14 @@ async fn deliveries_reach_every_subscription_of_the_owner_account() -> anyhow::R
     assert!(matches!(
         database
             .repository
-            .disable_hook_destination_by_id(&[other], ids[0], fixture_now(), &audit)
+            .disable_hook_destination_by_id(&[other], ids[0], fixture_now())
             .await,
         Err(RepositoryError::NotFound)
     ));
     assert!(
         database
             .repository
-            .disable_hook_destination_by_id(&[primary, legacy], ids[0], fixture_now(), &audit)
+            .disable_hook_destination_by_id(&[primary, legacy], ids[0], fixture_now())
             .await?
     );
     assert_eq!(

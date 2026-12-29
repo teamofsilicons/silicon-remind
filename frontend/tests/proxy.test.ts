@@ -6,10 +6,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { NextRequest } from "next/server";
 import { GET, POST } from "../app/api/[...path]/route";
-import { appConfig } from "../lib/app.config";
 import { forwardRequestHeaders, relayResponseHeaders, serviceUrl, upstreamPath } from "../lib/server/forward";
 import { sealSession, type StoredSession } from "../lib/server/session";
-import { forgetRefreshes } from "../lib/server/tokens";
 import { json, mockFetch, tokenBody, applyTestEnv } from "./env";
 
 const ACCOUNT = { uuid: "nln", kind: "carbon" as const, id: "c:ada", display_name: "Ada", pfp_url: null, custodian: null };
@@ -28,7 +26,6 @@ test("a rotated or retired test key does not revoke the Accounts sign-in", async
 let restore: () => void = () => undefined;
 beforeEach(() => {
   applyTestEnv();
-  forgetRefreshes();
 });
 afterEach(() => restore());
 
@@ -41,8 +38,6 @@ test("forwarded: what describes the request; never cookies, the browser's Author
   assert.deepEqual(Object.fromEntries(out), {
     accept: "application/json", "accept-language": "en", authorization: "Bearer eyJ.token.sig", "content-length": "12", "content-type": "application/json", "idempotency-key": "k1",
     "if-none-match": '"v1"', "user-agent": "Browser/1", "x-forwarded-for": "203.0.113.9", "x-request-id": "r1",
-    // The site records no telemetry: the service's opt-out header always goes as "off".
-    ...(appConfig.api?.telemetryOptOut ? { [appConfig.api.telemetryOptOut]: "off" } : {}),
   });
   const extra = forwardRequestHeaders(incoming, "t", {}, ["X-Custom", "cookie", "authorization"]);
   assert.equal(extra.get("x-custom"), "no", "appConfig.api.forwardHeaders adds names");
@@ -150,6 +145,8 @@ test("a service that cannot be reached is a 502 in the kit's error shape", async
 });
 
 test("health checks go to the service's root, everything else under its versioned base", () => {
-  assert.equal(serviceUrl("http://api:8080/api/v2", "/health/ready"), "http://api:8080/health/ready");
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/readyz"), "http://api:8080/readyz");
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/healthz"), "http://api:8080/healthz");
+  assert.equal(serviceUrl("http://api:8080/api/v2", "/health"), "http://api:8080/health");
   assert.equal(serviceUrl("http://api:8080/api/v2", "/schedules/1"), "http://api:8080/api/v2/schedules/1");
 });

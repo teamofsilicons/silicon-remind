@@ -41,7 +41,7 @@ async fn refresh_answers(
 
 async fn empty_list_for(remind: &MockServer, access: &str) {
     Mock::given(method("GET"))
-        .and(path("/api/v2/schedules"))
+        .and(path("/v1/schedules"))
         .and(header("authorization", format!("Bearer {access}").as_str()))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"items": [], "next_cursor": null})),
@@ -145,7 +145,7 @@ async fn a_rejected_token_is_refreshed_once_and_the_request_retried() -> Result<
         1500,
     )?;
     Mock::given(method("GET"))
-        .and(path("/api/v2/schedules"))
+        .and(path("/v1/schedules"))
         .and(header("authorization", "Bearer at-old"))
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": {
             "code": "token_revoked", "message": "This access token was issued before a sign-out."}})))
@@ -178,7 +178,7 @@ async fn a_401_a_refresh_cannot_cure_is_not_retried() -> Result<()> {
         "sar_old",
         1500,
     )?;
-    Mock::given(path("/api/v2/schedules"))
+    Mock::given(path("/v1/schedules"))
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": {
             "code": "account_deleted", "message": "This account was deleted."}})))
         .expect(1)
@@ -252,7 +252,7 @@ async fn status_is_verified_by_remind_or_reported_unverified_offline_or_when_dow
     let (accounts, remind) = servers().await;
     let home = Home::new()?;
     home.sign_in(&remind.uri(), &accounts.uri(), None, "at-1", "sar_1", 1500)?;
-    Mock::given(path("/api/v2/auth/me"))
+    Mock::given(path("/v1/auth/me"))
         .and(header("authorization", "Bearer at-1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(identity("silicon")))
         .up_to_n_times(1)
@@ -284,7 +284,7 @@ async fn status_is_verified_by_remind_or_reported_unverified_offline_or_when_dow
     let offline = ok_json(run(&["login", "status", "--offline", "--json"])?)?;
     assert_eq!(offline["verified"], false);
     assert_eq!(offline["id"], "si:scout");
-    Mock::given(path("/api/v2/auth/me"))
+    Mock::given(path("/v1/auth/me"))
         .respond_with(
             ResponseTemplate::new(503).set_body_json(
                 json!({"error": {"code": "dependency_unavailable", "message": "down"}}),
@@ -304,7 +304,7 @@ async fn status_reports_a_sign_in_remind_no_longer_accepts() -> Result<()> {
     let (accounts, remind) = servers().await;
     let home = Home::new()?;
     home.sign_in(&remind.uri(), &accounts.uri(), None, "at-1", "sar_1", 1500)?;
-    Mock::given(path("/api/v2/auth/me"))
+    Mock::given(path("/v1/auth/me"))
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": {
             "code": "account_deleted", "message": "This account was deleted."}})))
         .mount(&remind)
@@ -399,7 +399,7 @@ async fn a_test_environment_uses_the_production_sign_in_unless_it_has_its_own() 
     let mut state = home.state()?;
     state["test_keys"] = json!({format!("{}#{id}", remind.uri()): key});
     home.write_state(&state)?;
-    Mock::given(path("/api/v2/schedules"))
+    Mock::given(path("/v1/schedules"))
         .and(header("authorization", "Bearer at-prod"))
         .and(header("x-remind-test-key", key))
         .respond_with(

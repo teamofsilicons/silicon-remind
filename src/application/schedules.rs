@@ -29,13 +29,12 @@ use crate::{
     infrastructure::{
         identity::IdentityStore,
         postgres::{
-            ActorType, AuditContext, BulkScheduleStatusReplacement, CreateSchedule,
-            ExecutionCursor, ExecutionRow, IdempotencyContext, IdempotentMutation, ListSchedules,
+            ActorType, BulkScheduleStatusReplacement, CreateSchedule, ExecutionCursor,
+            ExecutionRow, IdempotencyContext, IdempotentMutation, ListSchedules,
             MutableScheduleStatus, Page, PostgresRepository, ScheduleCursor, ScheduleReplacement,
             ScheduleRow, ScheduleStatusChange,
         },
     },
-    request_context,
 };
 
 /// Original idempotent HTTP response returned by a mutation.
@@ -130,7 +129,7 @@ impl ScheduleService {
         };
         let mutation = self
             .repository
-            .create_schedule_idempotent(&schedule, &idempotency, &audit_context(actor))
+            .create_schedule_idempotent(&schedule, &idempotency)
             .await?;
         Ok(mutation_response(mutation, 201))
     }
@@ -260,7 +259,7 @@ impl ScheduleService {
         };
         let mutation = self
             .repository
-            .replace_schedule_idempotent(&replacement, &idempotency, &audit_context(actor))
+            .replace_schedule_idempotent(&replacement, &idempotency)
             .await?;
         Ok(mutation_response(mutation, 200))
     }
@@ -334,7 +333,7 @@ impl ScheduleService {
         };
         let mutation = self
             .repository
-            .replace_schedule_statuses_idempotent(&replacement, &idempotency, &audit_context(actor))
+            .replace_schedule_statuses_idempotent(&replacement, &idempotency)
             .await?;
         Ok(mutation_response(mutation, 200))
     }
@@ -350,12 +349,7 @@ impl ScheduleService {
         let (row, _) = self.get(actor, schedule_id).await?;
         require_owner(actor, &row)?;
         self.repository
-            .archive_schedule(
-                &actor.own_keys,
-                schedule_id,
-                self.clock.now(),
-                &audit_context(actor),
-            )
+            .archive_schedule(&actor.own_keys, schedule_id, self.clock.now())
             .await?;
         Ok(())
     }
@@ -590,16 +584,6 @@ const fn actor_type(kind: ActorKind) -> ActorType {
     match kind {
         ActorKind::Carbon => ActorType::Carbon,
         ActorKind::Silicon => ActorType::Silicon,
-    }
-}
-
-/// Audit attribution: the account's uuid.
-#[must_use]
-pub fn audit_context(actor: &Actor) -> AuditContext {
-    AuditContext {
-        actor_type: actor_type(actor.kind),
-        actor_id: actor.uuid.clone(),
-        request_id: request_context::current_request_id(),
     }
 }
 

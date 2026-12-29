@@ -119,38 +119,3 @@ async fn migration_0010_keeps_every_existing_row_on_the_upgrade_path() -> anyhow
     );
     Ok(())
 }
-
-#[tokio::test]
-async fn contract_sunset_requires_seven_idle_days_and_never_retires_current() -> anyhow::Result<()>
-{
-    let database = test_database().await?;
-    sqlx::query("INSERT INTO api_contract_versions(version,status,deprecated_at,last_requested_at) VALUES(3,'deprecated',clock_timestamp()-interval '8 days',NULL),(4,'deprecated',clock_timestamp()-interval '8 days',clock_timestamp()-interval '6 days'),(5,'deprecated',clock_timestamp()-interval '6 days',NULL)")
-        .execute(&database.pool)
-        .await?;
-    crate::api::contracts::sweep(&database.pool).await?;
-    let states: Vec<(i32, String)> =
-        sqlx::query_as("SELECT version,status FROM api_contract_versions ORDER BY version")
-            .fetch_all(&database.pool)
-            .await?;
-    assert_eq!(
-        states,
-        vec![
-            (1, "sunset".into()),
-            (2, "active".into()),
-            (3, "sunset".into()),
-            (4, "deprecated".into()),
-            (5, "deprecated".into())
-        ]
-    );
-    // The current contract is never retired by the sweep.
-    sqlx::query("UPDATE api_contract_versions SET status='deprecated',deprecated_at=clock_timestamp()-interval '30 days' WHERE version=2")
-        .execute(&database.pool)
-        .await?;
-    crate::api::contracts::sweep(&database.pool).await?;
-    let current: String =
-        sqlx::query_scalar("SELECT status FROM api_contract_versions WHERE version=2")
-            .fetch_one(&database.pool)
-            .await?;
-    assert_eq!(current, "deprecated");
-    Ok(())
-}

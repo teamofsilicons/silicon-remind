@@ -4,10 +4,13 @@ These are the parts of Remind that only Silicon Accounts and the people operatin
 the public Rust client or the CLI, and none of it needs a Carbon's or a Silicon's sign-in. Everything a Carbon, a
 Silicon or another app calls is in the [API guide](api/README.md).
 
-## Silicon Accounts app webhook
+## Silicon Accounts events and app webhook
 
-`POST /webhook/` (also `POST /webhook`) receives Silicon Accounts' signed account events for the app `remind`. Set
-it as the app's webhook at Silicon Accounts (`PUT /v1/apps/remind/webhook`, or the developer platform) with the URL
+The worker opens an event stream to Silicon Accounts (`GET /v1/events/stream` with
+`POST /v1/events/ack`) so account changes and sign-outs arrive live and catch up after a break.
+`POST /webhook/` (also `POST /webhook`) stays active during rollout and receives Silicon Accounts'
+signed account events for the app `remind`. Set it as the app's webhook at Silicon Accounts
+(`PUT /v1/apps/remind/webhook`, or the developer platform) with the URL
 `https://backend.remind.teamofsilicons.com/webhook/`, and store the `whsec_…` secret shown once in
 `REMIND_ACCOUNTS_WEBHOOK_SECRET`. Pick `custodian_change` besides the default events (or every update): who looks
 after a Silicon decides who reads its reminders.
@@ -34,9 +37,10 @@ What each event changes (a new id, a new custodian, a sign-out, removed access, 
 The API (`:8080` in the container) and the worker's operational listener (`REMIND_WORKER_OPERATIONAL_BIND_ADDR`,
 `:9090`, in a pod `:8080`) both serve:
 
-- `GET /health/live`: the process is up.
-- `GET /health/ready`: the database answers within two seconds and its migration ledger and critical schema fields
-  match this build. A reachable but unmigrated database is not ready.
+- `GET /healthz` and `GET /health`: plain `ok` when the process is up.
+- `GET /readyz`: plain `ok` when the database answers within two seconds and its migration ledger
+  and critical schema fields match this build (otherwise `503` `unavailable`). A reachable but
+  unmigrated database is not ready.
 
 The worker also serves `GET /metrics`: counters for the scheduler, deliveries, retries and worker errors, in Prometheus
 format. The API has no such page, because its address is public. Keep the worker's listener private (health probes and a

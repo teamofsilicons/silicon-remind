@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     api::{ScopedState, models},
-    application::schedules::{audit_context, require_writing_silicon},
+    application::schedules::require_writing_silicon,
     config::RuntimeEnvironment,
     domain::{AccountRef, Actor, ReadScope, Relation, is_valid_global_silicon_id},
     error::AppError,
@@ -93,19 +93,16 @@ pub async fn set(
     }
     let row = state
         .repository
-        .upsert_hook_destination(
-            &NewHookDestination {
-                id,
-                owner_key: actor.storage_key,
-                silicon_id: actor.public_id.clone(),
-                endpoint_url_nonce: nonce(&encrypted_url)?,
-                endpoint_url_ciphertext: encrypted_url.ciphertext,
-                signing_secret_nonce: nonce(&encrypted_secret)?,
-                signing_secret_ciphertext: encrypted_secret.ciphertext,
-                encryption_key_version: encrypted_url.key_version,
-            },
-            &audit_context(&actor),
-        )
+        .upsert_hook_destination(&NewHookDestination {
+            id,
+            owner_key: actor.storage_key,
+            silicon_id: actor.public_id.clone(),
+            endpoint_url_nonce: nonce(&encrypted_url)?,
+            endpoint_url_ciphertext: encrypted_url.ciphertext,
+            signing_secret_nonce: nonce(&encrypted_secret)?,
+            signing_secret_ciphertext: encrypted_secret.ciphertext,
+            encryption_key_version: encrypted_url.key_version,
+        })
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -232,12 +229,7 @@ pub async fn unsubscribe(
     let Path(subscription_id) = path.map_err(|_| AppError::Validation)?;
     state
         .repository
-        .disable_hook_destination_by_id(
-            &actor.own_keys,
-            subscription_id,
-            chrono::Utc::now(),
-            &audit_context(&actor),
-        )
+        .disable_hook_destination_by_id(&actor.own_keys, subscription_id, chrono::Utc::now())
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -255,7 +247,7 @@ pub async fn disable(
     require_writing_silicon(&actor)?;
     state
         .repository
-        .disable_hook_destination(&actor.own_keys, chrono::Utc::now(), &audit_context(&actor))
+        .disable_hook_destination(&actor.own_keys, chrono::Utc::now())
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

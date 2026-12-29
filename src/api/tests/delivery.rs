@@ -61,7 +61,6 @@ impl Due {
         let now = state.repository.now().await?;
         materialize_due(
             &state.repository,
-            "test",
             now,
             4,
             &Metrics::new(),
@@ -149,7 +148,8 @@ fn slow(milliseconds: u64) -> ResponseTemplate {
 
 #[tokio::test]
 async fn webhooks_that_take_longer_than_a_claim_are_asked_once() -> anyhow::Result<()> {
-    let hooks = ["a", "b", "c", "d"];
+    // 9 hooks with 4 in parallel take 3 waves (~2.7 s), longer than the 2 s lease.
+    let hooks = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
     let due = Due::new(&hooks).await?;
     for hook in hooks {
         due.answers(hook, slow(900)).await;
@@ -163,7 +163,7 @@ async fn webhooks_that_take_longer_than_a_claim_are_asked_once() -> anyhow::Resu
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(sending.await??, 1);
-    assert_eq!(due.asked(&hooks).await?, [1, 1, 1, 1]);
+    assert_eq!(due.asked(&hooks).await?, [1; 9]);
     assert_eq!(due.status().await?, "delivered");
     Ok(())
 }
@@ -202,7 +202,8 @@ async fn only_the_webhook_that_failed_is_asked_again() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn a_stopping_worker_finishes_its_send_and_gives_back_the_rest() -> anyhow::Result<()> {
-    let hooks = ["a", "b", "c"];
+    // 6 hooks with 4 in parallel leave 2 unsent when the worker stops during the first wave.
+    let hooks = ["a", "b", "c", "d", "e", "f"];
     let due = Due::new(&hooks).await?;
     for hook in hooks {
         due.answers(hook, slow(700)).await;
@@ -217,7 +218,7 @@ async fn a_stopping_worker_finishes_its_send_and_gives_back_the_rest() -> anyhow
     stopping.stop();
     let (first, result) = tokio::time::timeout(Duration::from_secs(2), sending).await??;
     result?;
-    assert_eq!(due.asked(&hooks).await?.iter().sum::<usize>(), 1);
+    assert_eq!(due.asked(&hooks).await?.iter().sum::<usize>(), 4);
     assert_eq!(first.run_once().await?, 0, "a stopping worker claims more");
 
     // At once, without waiting for the claim to run out, and the try does not count.
@@ -227,7 +228,7 @@ async fn a_stopping_worker_finishes_its_send_and_gives_back_the_rest() -> anyhow
             .await?,
         1
     );
-    assert_eq!(due.asked(&hooks).await?, [1, 1, 1]);
+    assert_eq!(due.asked(&hooks).await?, [1; 6]);
     assert_eq!(due.status().await?, "delivered");
     let tries: i32 = sqlx::query_scalar("SELECT attempt_count FROM executions")
         .fetch_one(&due.harness.pool)
@@ -238,7 +239,7 @@ async fn a_stopping_worker_finishes_its_send_and_gives_back_the_rest() -> anyhow
 
 #[tokio::test]
 async fn a_worker_that_lost_its_claim_sends_nothing_more() -> anyhow::Result<()> {
-    let hooks = ["a", "b", "c"];
+    let hooks = ["a", "b", "c", "d", "e", "f"];
     let due = Due::new(&hooks).await?;
     for hook in hooks {
         due.answers(hook, slow(700)).await;
@@ -250,7 +251,7 @@ async fn a_worker_that_lost_its_claim_sends_nothing_more() -> anyhow::Result<()>
         .execute(&due.harness.pool)
         .await?;
     sending.await??;
-    assert_eq!(due.asked(&hooks).await?.iter().sum::<usize>(), 1);
+    assert_eq!(due.asked(&hooks).await?.iter().sum::<usize>(), 4);
     Ok(())
 }
 
@@ -366,8 +367,7 @@ async fn a_broken_reminder_stops_nobody_else() -> anyhow::Result<()> {
     let mut created = Vec::new();
     for _ in 0..4 {
         let now = state.repository.now().await?;
-        created
-            .push(materialize_due(&state.repository, "test", now, 1, &metrics, &left_out).await?);
+        created.push(materialize_due(&state.repository, now, 1, &metrics, &left_out).await?);
     }
     assert_eq!(
         created,
@@ -384,7 +384,7 @@ async fn a_broken_reminder_stops_nobody_else() -> anyhow::Result<()> {
     // A new worker tries them again, also all in one batch.
     let now = state.repository.now().await?;
     let again = LeftOut::default();
-    materialize_due(&state.repository, "new", now, 100, &metrics, &again).await?;
+    materialize_due(&state.repository, now, 100, &metrics, &again).await?;
     assert_eq!(metrics.reminders_left_out.get(), 4);
     Ok(())
 }
@@ -490,7 +490,7 @@ async fn after_materializing(
         .execute(&harness.pool)
         .await?;
         let left_out = LeftOut::default();
-        materialize_due(&state.repository, "test", now, 1, &metrics, &left_out).await?;
+        materialize_due(&state.repository, now, 1, &metrics, &left_out).await?;
     }
     let made = sqlx::query_scalar("SELECT count(*) FROM executions")
         .fetch_one(&harness.pool)

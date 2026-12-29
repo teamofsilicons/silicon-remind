@@ -19,9 +19,8 @@ async fn servers() -> (MockServer, MockServer) {
 
 async fn remind_accepts(remind: &MockServer, access: &str, kind: &str) {
     Mock::given(method("GET"))
-        .and(path("/api/v2/auth/me"))
+        .and(path("/v1/auth/me"))
         .and(header("authorization", format!("Bearer {access}").as_str()))
-        .and(header("x-remind-api-version", "2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(identity(kind)))
         .mount(remind)
         .await;
@@ -412,7 +411,7 @@ async fn a_token_remind_refuses_is_not_kept_and_its_sign_in_is_ended() -> Result
         .expect(1)
         .mount(&accounts)
         .await;
-    Mock::given(path("/api/v2/auth/me"))
+    Mock::given(path("/v1/auth/me"))
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": {
             "code": "unauthenticated", "message": "The token was issued by another Silicon Accounts."}})))
         .mount(&remind)
@@ -491,7 +490,7 @@ async fn signing_in_while_remind_is_down_keeps_the_sign_in_unverified() -> Resul
         ResponseTemplate::new(200).set_body_json(tokens("at-1", "sar_1", "silicon")),
     )
     .await;
-    Mock::given(path("/api/v2/auth/me"))
+    Mock::given(path("/v1/auth/me"))
         .respond_with(
             ResponseTemplate::new(503).set_body_json(
                 json!({"error": {"code": "dependency_unavailable", "message": "down"}}),

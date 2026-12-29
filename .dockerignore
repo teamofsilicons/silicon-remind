@@ -9,7 +9,6 @@ target
 Dockerfile*
 compose*.yaml
 README.md
-API_DOCS.md
 UNDERSTANDING.md
 decisions.md
 openapi.yaml
