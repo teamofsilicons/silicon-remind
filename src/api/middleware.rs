@@ -53,11 +53,11 @@ pub async fn enforce_timeout(
 /// Routes that accept `Authorization: Proof sap_…` (GET only, scope
 /// `remind.schedules.read`). Everything else needs an access token.
 pub const PROOF_READ_ROUTES: &[&str] = &[
-    "/api/schedules",
-    "/api/schedules/{schedule_id}",
-    "/api/schedules/{schedule_id}/executions",
-    "/api/silicons",
-    "/api/auth/me",
+    "/api/v2/schedules",
+    "/api/v2/schedules/{schedule_id}",
+    "/api/v2/schedules/{schedule_id}/executions",
+    "/api/v2/silicons",
+    "/api/v2/auth/me",
 ];
 
 /// The credential a request presented.
@@ -106,12 +106,12 @@ pub async fn authenticate(
                 let actor = state.identity.resolve_bearer(&claims).await?;
                 if actor.is_silicon() && state.ting.is_some()
                     && selected.is_none()
-                    && matches!((method.as_str(), route.as_str()), ("GET", "/api/auth/me") | ("POST", "/api/schedules"))
+                    && matches!((method.as_str(), route.as_str()), ("GET", "/api/v2/auth/me") | ("POST", "/api/v2/schedules"))
                     && super::handlers::ting::enrol(&state, &actor, &token, false).await.is_err()
                 {
                     tracing::warn!("Ting enrolment deferred until the next sign-in or schedule creation");
                 }
-                if method == http::Method::PUT && route == "/api/ting" {
+                if method == http::Method::PUT && route == "/api/v2/ting" {
                     request.extensions_mut().insert(token);
                 }
                 actor
@@ -120,7 +120,7 @@ pub async fn authenticate(
                 if method != http::Method::GET || !PROOF_READ_ROUTES.contains(&route.as_str()) {
                     return Err(AppError::unauthenticated(
                         "proof_not_accepted",
-                        "Remind accepts proofs only for reading: GET /api/schedules, /schedules/{id}, /schedules/{id}/executions, /silicons and /auth/me. Everything else needs the account's own access token.",
+                        "Remind accepts proofs only for reading: GET /api/v2/schedules, /schedules/{id}, /schedules/{id}/executions, /silicons and /auth/me. Everything else needs the account's own access token.",
                     ));
                 }
                 if state.proof_issuers.is_empty() {
@@ -283,7 +283,7 @@ pub async fn interface_cors(request: Request, next: Next) -> Response {
             ACCESS_CONTROL_REQUEST_METHOD, ORIGIN, VARY,
         },
     };
-    if !(request.uri().path().starts_with("/api/") || request.uri().path() == "/api/versions")
+    if !(request.uri().path().starts_with("/api/v2/") || request.uri().path() == "/api/versions")
         || !request.headers().contains_key(ORIGIN)
     {
         return next.run(request).await;

@@ -39,7 +39,7 @@ pub struct DestinationRequest {
     signing_secret: SecretString,
 }
 
-/// `PUT /api/webhook` (kept for older clients) and `POST /api/webhooks`:
+/// `PUT /api/v2/webhook` (kept for older clients) and `POST /api/v2/webhooks`:
 /// adds one subscription for the calling Silicon.
 ///
 /// # Errors
@@ -119,7 +119,7 @@ pub async fn set(
     ))
 }
 
-/// `POST /api/webhooks`: adds one subscription (up to 20 may be active).
+/// `POST /api/v2/webhooks`: adds one subscription (up to 20 may be active).
 ///
 /// # Errors
 ///
@@ -132,7 +132,7 @@ pub async fn subscribe(
     set(state, actor, body).await
 }
 
-/// `GET /api/webhook` (kept for older clients): the calling Silicon's first
+/// `GET /api/v2/webhook` (kept for older clients): the calling Silicon's first
 /// subscription, without its signing secret.
 ///
 /// # Errors
@@ -166,7 +166,7 @@ pub struct SubscriptionQuery {
     silicon_id: Option<String>,
 }
 
-/// `GET /api/webhooks`: a Silicon's own subscriptions, or for a Carbon the
+/// `GET /api/v2/webhooks`: a Silicon's own subscriptions, or for a Carbon the
 /// subscriptions of the Silicons it looks after (`silicon_id` narrows it).
 ///
 /// # Errors
@@ -218,7 +218,7 @@ pub async fn list(
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
-/// `DELETE /api/webhooks/{id}`: ends one of the calling Silicon's subscriptions.
+/// `DELETE /api/v2/webhooks/{id}`: ends one of the calling Silicon's subscriptions.
 ///
 /// # Errors
 ///
@@ -242,7 +242,7 @@ pub async fn unsubscribe(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `DELETE /api/webhook` (kept for older clients): ends every subscription
+/// `DELETE /api/v2/webhook` (kept for older clients): ends every subscription
 /// of the calling Silicon.
 ///
 /// # Errors
@@ -266,7 +266,7 @@ fn require_silicon_reader(actor: &Actor) -> Result<(), AppError> {
     } else {
         Err(AppError::forbidden(
             "silicon_only",
-            "Only a Silicon has its own webhook subscriptions; as a custodian list your Silicons' with GET /api/webhooks.",
+            "Only a Silicon has its own webhook subscriptions; as a custodian list your Silicons' with GET /api/v2/webhooks.",
         ))
     }
 }

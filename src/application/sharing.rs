@@ -85,7 +85,7 @@ impl SharingService {
                 return Err(AppError::forbidden(
                     "silicon_not_open",
                     format!(
-                        "{} only receives shared reminders from accounts it has allowed. Ask {} or its custodian to allow the owner first (`remind allow add <owner id>`, or POST /api/allowed-accounts).",
+                        "{} only receives shared reminders from accounts it has allowed. Ask {} or its custodian to allow the owner first (`remind allow add <owner id>`, or POST /api/v2/allowed-accounts).",
                         display(&viewer),
                         display(&viewer)
                     ),

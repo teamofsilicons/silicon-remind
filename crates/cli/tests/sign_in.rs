@@ -19,7 +19,7 @@ async fn servers() -> (MockServer, MockServer) {
 
 async fn remind_accepts(remind: &MockServer, access: &str, kind: &str) {
     Mock::given(method("GET"))
-        .and(path("/api/auth/me"))
+        .and(path("/api/v2/auth/me"))
         .and(header("authorization", format!("Bearer {access}").as_str()))
         .and(header("x-remind-api-version", "2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(identity(kind)))
@@ -40,7 +40,7 @@ fn token_requests(
 ) -> Vec<std::collections::HashMap<String, String>> {
     requests
         .iter()
-        .filter(|r| r.url.path() == "/oauth/token")
+        .filter(|r| r.url.path() == "/v1/oauth/token")
         .map(|r| form(&r.body))
         .filter(|f| f.get("grant_type").map(String::as_str) == Some(grant))
         .collect()
@@ -51,7 +51,7 @@ async fn a_carbon_device_sign_in_waits_through_pending_and_slow_down() -> Result
     let (accounts, remind) = servers().await;
     let home = Home::new()?;
     Mock::given(method("POST"))
-        .and(path("/device/authorize"))
+        .and(path("/v1/device/authorize"))
         .respond_with(ResponseTemplate::new(200).set_body_json(device_start(&accounts, 600)))
         .expect(1)
         .mount(&accounts)
@@ -59,7 +59,7 @@ async fn a_carbon_device_sign_in_waits_through_pending_and_slow_down() -> Result
     let device_grant = "urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code";
     for answer in ["authorization_pending", "slow_down"] {
         Mock::given(method("POST"))
-            .and(path("/oauth/token"))
+            .and(path("/v1/oauth/token"))
             .and(body_string_contains(device_grant))
             .respond_with(ResponseTemplate::new(400).set_body_json(oauth_error(answer, answer)))
             .up_to_n_times(1)
@@ -67,7 +67,7 @@ async fn a_carbon_device_sign_in_waits_through_pending_and_slow_down() -> Result
             .await;
     }
     Mock::given(method("POST"))
-        .and(path("/oauth/token"))
+        .and(path("/v1/oauth/token"))
         .and(body_string_contains(device_grant))
         .respond_with(ResponseTemplate::new(200).set_body_json(tokens(
             "at-carbon",
@@ -120,7 +120,7 @@ async fn a_carbon_device_sign_in_waits_through_pending_and_slow_down() -> Result
     let requests = accounts.received_requests().await.context("requests")?;
     let authorize = requests
         .iter()
-        .find(|r| r.url.path() == "/device/authorize")
+        .find(|r| r.url.path() == "/v1/device/authorize")
         .context("authorize")?;
     let body: Value = serde_json::from_slice(&authorize.body)?;
     assert_eq!(body["client_id"], "remind");
@@ -157,12 +157,12 @@ async fn a_denied_or_expired_device_sign_in_fails_with_its_reason() -> Result<()
         let (accounts, remind) = servers().await;
         let home = Home::new()?;
         Mock::given(method("POST"))
-            .and(path("/device/authorize"))
+            .and(path("/v1/device/authorize"))
             .respond_with(ResponseTemplate::new(200).set_body_json(device_start(&accounts, 600)))
             .mount(&accounts)
             .await;
         Mock::given(method("POST"))
-            .and(path("/oauth/token"))
+            .and(path("/v1/oauth/token"))
             .respond_with(ResponseTemplate::new(400).set_body_json(oauth_error(answer, answer)))
             .mount(&accounts)
             .await;
@@ -189,12 +189,12 @@ async fn a_device_code_that_runs_out_locally_stops_waiting() -> Result<()> {
     let (accounts, remind) = servers().await;
     let home = Home::new()?;
     Mock::given(method("POST"))
-        .and(path("/device/authorize"))
+        .and(path("/v1/device/authorize"))
         .respond_with(ResponseTemplate::new(200).set_body_json(device_start(&accounts, 2)))
         .mount(&accounts)
         .await;
     Mock::given(method("POST"))
-        .and(path("/oauth/token"))
+        .and(path("/v1/oauth/token"))
         .respond_with(
             ResponseTemplate::new(400)
                 .set_body_json(oauth_error("authorization_pending", "pending")),
@@ -215,7 +215,7 @@ async fn device_sign_in_turned_off_says_how_silicons_sign_in() -> Result<()> {
     let (accounts, remind) = servers().await;
     let home = Home::new()?;
     Mock::given(method("POST"))
-        .and(path("/device/authorize"))
+        .and(path("/v1/device/authorize"))
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": {
             "code": "unauthorized_client",
             "message": "The app 'remind' hasn't turned on device sign-ins, so its tools can't start one."}})))
@@ -239,7 +239,7 @@ async fn device_sign_in_turned_off_says_how_silicons_sign_in() -> Result<()> {
 
 async fn slt_server(accounts: &MockServer, response: ResponseTemplate) {
     Mock::given(method("POST"))
-        .and(path("/oauth/token"))
+        .and(path("/v1/oauth/token"))
         .and(body_string_contains("grant-type%3Aslt"))
         .respond_with(response)
         .mount(accounts)
@@ -407,12 +407,12 @@ async fn a_token_remind_refuses_is_not_kept_and_its_sign_in_is_ended() -> Result
     )
     .await;
     Mock::given(method("POST"))
-        .and(path("/oauth/revoke"))
+        .and(path("/v1/oauth/revoke"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"revoked": true})))
         .expect(1)
         .mount(&accounts)
         .await;
-    Mock::given(path("/api/auth/me"))
+    Mock::given(path("/api/v2/auth/me"))
         .respond_with(ResponseTemplate::new(401).set_body_json(json!({"error": {
             "code": "unauthenticated", "message": "The token was issued by another Silicon Accounts."}})))
         .mount(&remind)
@@ -432,7 +432,7 @@ async fn a_token_remind_refuses_is_not_kept_and_its_sign_in_is_ended() -> Result
         .await
         .context("requests")?
         .into_iter()
-        .find(|r| r.url.path() == "/oauth/revoke")
+        .find(|r| r.url.path() == "/v1/oauth/revoke")
         .context("revoke")?;
     assert_eq!(form(&revoke.body)["token"], "sar_1");
     Ok(())
@@ -457,7 +457,7 @@ async fn a_new_token_sign_in_replaces_and_ends_the_previous_one() -> Result<()> 
     .await;
     remind_accepts(&remind, "at-new", "silicon").await;
     Mock::given(method("POST"))
-        .and(path("/oauth/revoke"))
+        .and(path("/v1/oauth/revoke"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"revoked": true})))
         .expect(1)
         .mount(&accounts)
@@ -474,7 +474,7 @@ async fn a_new_token_sign_in_replaces_and_ends_the_previous_one() -> Result<()> 
         .await
         .context("requests")?
         .into_iter()
-        .find(|r| r.url.path() == "/oauth/revoke")
+        .find(|r| r.url.path() == "/v1/oauth/revoke")
         .context("revoke")?;
     let fields = form(&revoke.body);
     assert_eq!(fields["token"], "sar_old");
@@ -491,7 +491,7 @@ async fn signing_in_while_remind_is_down_keeps_the_sign_in_unverified() -> Resul
         ResponseTemplate::new(200).set_body_json(tokens("at-1", "sar_1", "silicon")),
     )
     .await;
-    Mock::given(path("/api/auth/me"))
+    Mock::given(path("/api/v2/auth/me"))
         .respond_with(
             ResponseTemplate::new(503).set_body_json(
                 json!({"error": {"code": "dependency_unavailable", "message": "down"}}),
@@ -526,7 +526,7 @@ async fn a_selected_test_environment_signs_in_for_production_unless_named_with_t
     }))?;
     for (access, refresh) in [("at-1", "sar_1"), ("at-2", "sar_2")] {
         Mock::given(method("POST"))
-            .and(path("/oauth/token"))
+            .and(path("/v1/oauth/token"))
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(tokens(access, refresh, "silicon")),
             )

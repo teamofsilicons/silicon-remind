@@ -13,9 +13,9 @@ docs.remind.teamofsilicons.com {
     file_server
 }
 
-backend.remind.teamofsilicons.com {
+api.remind.teamofsilicons.com {
     encode gzip
-    @public path /api/* /health /health/* /webhook /webhook/
+    @public path /api/* /health/* /webhook /webhook/
     handle @public {
         reverse_proxy 127.0.0.1:8140 {
             header_up X-Forwarded-For {client_ip}
@@ -26,6 +26,6 @@ backend.remind.teamofsilicons.com {
     }
 }
 
-api.remind.teamofsilicons.com {
+backend.remind.teamofsilicons.com {
     respond "The legacy Remind service has been retired." 410
 }
