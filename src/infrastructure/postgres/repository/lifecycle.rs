@@ -3,19 +3,15 @@
 //! resources IAM revoked before the move to Silicon Accounts.
 
 use chrono::{DateTime, Utc};
-use serde_json::json;
-use sqlx::{AssertSqlSafe, FromRow, Postgres, Transaction};
+use sqlx::{AssertSqlSafe, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
-    PostgresRepository, RECEIPT_COLUMNS, RECEIPT_RETURNING_COLUMNS, append_audit,
-    validate_worker_id, validate_worker_limit,
+    PostgresRepository, RECEIPT_COLUMNS, RECEIPT_RETURNING_COLUMNS, validate_worker_limit,
 };
 use crate::infrastructure::postgres::{
     error::RepositoryError,
-    models::{
-        ActorType, AuditContext, InternalEventReceiptRow, NewInternalEvent, RevokedResourceCleanup,
-    },
+    models::{InternalEventReceiptRow, NewInternalEvent, RevokedResourceCleanup},
 };
 
 const IAM_REVOCATION_FAILURE_REASON: &str = "stopped after IAM access revocation";
@@ -77,7 +73,6 @@ pub(crate) async fn cleanup_owner_data(
     keys: &[Uuid],
     now: DateTime<Utc>,
     cleanup: OwnerCleanup,
-    audit: &AuditContext,
 ) -> Result<OwnerCleanupResult, RepositoryError> {
     let mut result = OwnerCleanupResult::default();
     if keys.is_empty() {
@@ -88,28 +83,15 @@ pub(crate) async fn cleanup_owner_data(
         OwnerCleanup::Delete => ACCOUNT_DELETED_FAILURE_REASON,
     };
     if cleanup == OwnerCleanup::Delete {
-        let archived: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        result.schedules_archived = sqlx::query(
             "UPDATE schedules SET deleted_at = $1, next_run_at = NULL, version = version + 1 \
-             WHERE owner_principal_id = ANY($2) AND deleted_at IS NULL AND status <> 'completed' \
-             RETURNING id, org_id",
+             WHERE owner_principal_id = ANY($2) AND deleted_at IS NULL AND status <> 'completed'",
         )
         .bind(now)
         .bind(keys)
-        .fetch_all(&mut **transaction)
-        .await?;
-        for (id, org_id) in &archived {
-            append_audit(
-                transaction,
-                org_id.as_deref(),
-                audit,
-                "schedule.archived",
-                "schedule",
-                Some(id.to_string()),
-                json!({"reason": "account_deleted"}),
-            )
-            .await?;
-        }
-        result.schedules_archived = u64::try_from(archived.len()).unwrap_or(u64::MAX);
+        .execute(&mut **transaction)
+        .await?
+        .rows_affected();
         result.destinations_disabled = sqlx::query(
             "UPDATE hook_destinations SET disabled_at = $1, version = version + 1 \
              WHERE owner_principal_id = ANY($2) AND disabled_at IS NULL",
@@ -157,55 +139,7 @@ pub(super) async fn fail_schedule_unaccepted_executions(
     .map_err(RepositoryError::from)
 }
 
-#[derive(Debug, FromRow)]
-struct LegacyRevokedRow {
-    id: Uuid,
-    org_id: String,
-    silicon_id: String,
-}
-
 impl PostgresRepository {
-    /// Records an authenticated event exactly once by source and event id. A
-    /// duplicate with an identical payload returns the original receipt;
-    /// reusing an id with different bytes is rejected.
-    ///
-    /// # Errors
-    ///
-    /// Returns a receipt conflict, an input error, or a database error.
-    pub async fn record_internal_event(
-        &self,
-        event: &NewInternalEvent,
-        audit: &AuditContext,
-    ) -> Result<(InternalEventReceiptRow, bool), RepositoryError> {
-        validate_internal_event(event)?;
-        let mut transaction = self.pool.begin().await?;
-        let inserted = insert_internal_event_receipt(&mut transaction, event).await?;
-        let was_inserted = inserted.is_some();
-        let receipt = if let Some(row) = inserted {
-            row
-        } else {
-            let row = lock_internal_event_receipt(&mut transaction, event).await?;
-            if row.payload_hash.as_slice() != event.payload_hash.as_slice() {
-                return Err(RepositoryError::EventReceiptConflict);
-            }
-            row
-        };
-        if was_inserted {
-            append_audit(
-                &mut transaction,
-                event.org_id.as_deref(),
-                audit,
-                "internal_event.received",
-                "internal_event_receipt",
-                Some(receipt.id.to_string()),
-                json!({"source": event.source, "event_type": event.event_type}),
-            )
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok((receipt, was_inserted))
-    }
-
     /// Drains schedules and subscriptions that IAM revoked before the move to
     /// Silicon Accounts (only rows that still carry an organization). After the
     /// cutover no new IAM revocation can appear, so this only finishes work the
@@ -222,10 +156,8 @@ impl PostgresRepository {
         &self,
         now: DateTime<Utc>,
         limit: u32,
-        worker_id: &str,
     ) -> Result<RevokedResourceCleanup, RepositoryError> {
         validate_worker_limit(limit)?;
-        validate_worker_id(worker_id)?;
         let mut transaction = self.pool.begin().await?;
         let legacy_revoked = "s.org_id IS NOT NULL \
              AND NOT EXISTS (SELECT 1 FROM account_keys k WHERE k.storage_id = s.owner_principal_id) \
@@ -233,15 +165,14 @@ impl PostgresRepository {
                  JOIN organization_lifecycle o ON o.org_id = i.org_id \
                  WHERE i.org_id = s.org_id AND i.principal_id = s.owner_principal_id \
                    AND i.state = 'active' AND o.state = 'active')";
-        let schedules = sqlx::query_as::<_, LegacyRevokedRow>(AssertSqlSafe(format!(
-            "SELECT s.id, s.org_id, s.silicon_id FROM schedules s \
+        let schedule_ids = sqlx::query_scalar::<_, Uuid>(AssertSqlSafe(format!(
+            "SELECT s.id FROM schedules s \
              WHERE s.deleted_at IS NULL AND s.status <> 'completed' AND {legacy_revoked} \
              ORDER BY s.id FOR UPDATE OF s SKIP LOCKED LIMIT $1"
         )))
         .bind(i64::from(limit))
         .fetch_all(&mut *transaction)
         .await?;
-        let schedule_ids = schedules.iter().map(|row| row.id).collect::<Vec<_>>();
         let schedules_deleted = if schedule_ids.is_empty() {
             0
         } else {
@@ -270,7 +201,7 @@ impl PostgresRepository {
         .execute(&mut *transaction)
         .await?
         .rows_affected();
-        let destinations = sqlx::query_as::<_, LegacyRevokedRow>(
+        let destinations_disabled = sqlx::query(
             "WITH candidates AS (\
                  SELECT d.id FROM hook_destinations d \
                  WHERE d.disabled_at IS NULL AND d.org_id IS NOT NULL \
@@ -283,47 +214,18 @@ impl PostgresRepository {
                  ORDER BY d.id FOR UPDATE OF d SKIP LOCKED LIMIT $1\
              ) \
              UPDATE hook_destinations d SET disabled_at = $2, version = d.version + 1 \
-             FROM candidates WHERE d.id = candidates.id \
-             RETURNING d.id, d.org_id, d.silicon_id",
+             FROM candidates WHERE d.id = candidates.id",
         )
         .bind(i64::from(limit))
         .bind(now)
-        .fetch_all(&mut *transaction)
-        .await?;
-        let audit = AuditContext {
-            actor_type: ActorType::System,
-            actor_id: worker_id.to_owned(),
-            request_id: None,
-        };
-        for schedule in &schedules {
-            append_audit(
-                &mut transaction,
-                Some(&schedule.org_id),
-                &audit,
-                "schedule.archived_after_iam_revocation",
-                "schedule",
-                Some(schedule.id.to_string()),
-                json!({ "silicon_id": schedule.silicon_id }),
-            )
-            .await?;
-        }
-        for destination in &destinations {
-            append_audit(
-                &mut transaction,
-                Some(&destination.org_id),
-                &audit,
-                "hook_destination.disabled_after_iam_revocation",
-                "hook_destination",
-                Some(destination.id.to_string()),
-                json!({ "silicon_id": destination.silicon_id }),
-            )
-            .await?;
-        }
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
         transaction.commit().await?;
         Ok(RevokedResourceCleanup {
             schedules_deleted,
             executions_failed,
-            destinations_disabled: u64::try_from(destinations.len()).unwrap_or(u64::MAX),
+            destinations_disabled,
         })
     }
 }
@@ -379,22 +281,6 @@ pub(crate) async fn insert_internal_event_receipt(
         .fetch_optional(&mut **transaction)
         .await
         .map_err(RepositoryError::from)
-}
-
-async fn lock_internal_event_receipt(
-    transaction: &mut Transaction<'_, Postgres>,
-    event: &NewInternalEvent,
-) -> Result<InternalEventReceiptRow, RepositoryError> {
-    let sql = format!(
-        "SELECT {RECEIPT_COLUMNS} FROM internal_event_receipts r \
-         WHERE r.source = $1 AND r.event_id = $2 FOR UPDATE"
-    );
-    sqlx::query_as::<_, InternalEventReceiptRow>(AssertSqlSafe(sql))
-        .bind(&event.source)
-        .bind(&event.event_id)
-        .fetch_optional(&mut **transaction)
-        .await?
-        .ok_or(RepositoryError::InvalidState)
 }
 
 /// Marks a pending receipt processed.

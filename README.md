@@ -1,6 +1,6 @@
 # Silicon Remind
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 Start with the [hosted usage and developer docs](https://docs.remind.teamofsilicons.com).
 
@@ -18,7 +18,7 @@ Each part has its own README that explains how it works:
 | [crates/cli/](crates/cli/README.md) | the `remind` command line |
 | [crates/client/](crates/client/README.md) | the Rust client |
 | [docs-site/](docs-site/README.md) | the documentation website, built from [docs/](docs/README.md) |
-| [deploy/](deploy/README.md) | what runs on AWS, and how |
+| [deploy/](deploy/README.md) | what Remind needs to run in the cluster, and the tests of its image |
 | [scripts/](scripts/README.md) | local test setup, release packaging and one-time data moves |
 
 When you change code in a folder, update its README and its `Last updated` date.
@@ -51,9 +51,8 @@ an expired reminder.
 
 The service is a Rust modular monolith with three processes:
 
-- `remind-api` serves the HTTP API (contract 2, under `/api/v2`) and receives Silicon Accounts' app webhook.
-- `remind-worker` materialises due occurrences, delivers them to Ting and to webhooks, retries transient failures and
-  applies retention.
+- `remind-api` serves the HTTP API under `/v1` (with `/api/v2` kept as a compatibility alias) and receives Silicon Accounts' app webhook.
+- `remind-worker` sleeps until the next reminder is due (waking on PostgreSQL `NOTIFY`), materialises due occurrences in batches, delivers them in parallel to Ting and webhooks, retries transient failures for 3 days by default, listens to Silicon Accounts' event stream, and applies retention.
 - `remind-migrate` applies the embedded, forward-only PostgreSQL migrations once, and re-keys data from before the
   move to Silicon Accounts (`remind-migrate link-identities`).
 
@@ -128,7 +127,7 @@ make run-worker
 ```
 
 Each binary loads `.env` from its working directory and every parent. The API and the worker's operational listener
-both expose `/health/live` and `/health/ready`. Readiness has a two-second deadline and checks the
+both expose `/healthz`, `/health`, and `/readyz` (plain `ok`). Readiness has a two-second deadline and checks the
 embedded migration ledger and critical schema fields, so a reachable but unmigrated or drifted database is not
 ready. The worker also has `/metrics`, with counters for the scheduler, deliveries, retries and worker errors.
 
@@ -175,6 +174,15 @@ REMIND_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/postgres make test
 ```
 
 Without the variable they start a disposable PostgreSQL container through Testcontainers, which needs Docker.
+On macOS run `ulimit -n 10240` first: the tests open more files than the 256 it allows.
+
+Whether every reminder arrives, once and on time, is tested with the real programs, also while a worker is killed, Ting is
+away, or somebody's webhooks never answer. The top of the file says what it needs:
+
+```sh
+cargo build --release --bins
+node testing/delivery/run.mjs
+```
 
 ## CLI and Rust client
 
@@ -207,19 +215,19 @@ Important invariants:
   settings replace every default without a new build (the static docs read theirs when built).
 - The issuer of access tokens (`iss`) is a name, not an address: `https://accounts.teamofsilicons.com` for the hosted
   Silicon Accounts, never derived from its backend's address. Remind verifies access tokens against Silicon Accounts'
-  published keys and asks Silicon Accounts on every request whether the token is still active.
-- Silicon Accounts delivers account changes to `POST /webhook/`. Remind checks the `X-Accounts-Signature` over the
-  exact raw body with each configured secret, refuses deliveries more than five minutes old, and applies each
-  `event_id` once.
+  published keys, caches active tokens (`TokenChecker`) while listening for sign-outs, and checks live with Silicon
+  Accounts before deletions and access changes.
+- The worker receives account changes and sign-outs from Silicon Accounts' event stream (`EventReceiver`), and
+  `POST /webhook/` stays active during rollout (checking `X-Accounts-Signature`, rejecting deliveries more than five
+  minutes old, and applying each `event_id` once).
 - Encryption keys are unpadded base64url encodings of exactly 32 random bytes. Increment the current version for new
   writes; worker sweeps rewrap active subscription secrets with it. Keep old keys until no row uses them. Disabled
   subscription ciphertext is purged after 45 days.
 - Production HTTP dependency URLs must use HTTPS, and PostgreSQL URLs must include `sslmode=verify-full`.
 - A Silicon may have up to 20 webhook subscriptions. In production they must use HTTPS and a public address.
-- Delivery concurrency is bounded separately from the scheduler batch size and cannot exceed it. A worker claims no
-  more deliveries than it can start at once, so leased work never waits behind an in-process queue.
-- The worker lease must exceed the webhook request timeout, two database operation budgets, one poll interval and a
-  five-second margin. The retry maximum delay must not be shorter than the base delay.
+- Ting-only deliveries and webhook deliveries use separate worker pools, with a per-Silicon cap on slow webhooks so one
+  slow receiver cannot block others. Transient delivery failures retry for `REMIND_RETRY_WINDOW_HOURS` (72 hours / 3
+  days by default), at most `REMIND_RETRY_MAX_DELAY_SECONDS` apart.
 - Before a retained reminder is removed, the worker writes a one-line JSON record (reminder, trigger and owner) to
   the deleted-reminders ledger, which keeps the newest 100,000 records.
 - Runtime and migrator database URLs should use separate least-privilege roles in deployed environments.
@@ -231,13 +239,12 @@ identity service still present in an environment are ignored, with one warning e
 
 The [Dockerfile](Dockerfile) builds two images. `docker build .` makes the small one for pods, with the API and the worker;
 [deploy/pods](deploy/pods/README.md) describes it and tests several copies of it. `docker build --target runtime .` makes
-the one that Compose and today's server use, with all programs in `/usr/local/bin`; its default entrypoint is `remind-api`.
+the one that Compose uses, with all programs in `/usr/local/bin`; its default entrypoint is `remind-api`.
 
 The Compose stack is for local development. A deployment keeps its secrets outside the image, runs the migrator as a
 one-shot release step, exposes only the API publicly, keeps worker port `9090` reachable only from
-health probes and the metrics collector, and preserves graceful `SIGTERM` windows. Production runs on one EC2 host,
-shared with other apps: [docs/deployment.md](docs/deployment.md) and
-[deploy/aws/live/README.md](deploy/aws/live/README.md).
+health probes and the metrics collector, and preserves graceful `SIGTERM` windows. How production runs and how a release
+goes live: [docs/deployment.md](docs/deployment.md) and [deploy/README.md](deploy/README.md).
 
 ## Licence
 

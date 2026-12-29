@@ -120,13 +120,39 @@ await cp(path.join(source, "install.sh"), path.join(output, "install.sh"));
 await cp(path.join(root, "openapi.yaml"), path.join(output, "openapi.yaml"));
 await cp(path.join(root, "docs-site/favicon.svg"), path.join(output, "favicon.svg"));
 await writeFile(path.join(output, "search-index.json"), JSON.stringify(search));
+const listed = [
+  ...navigation,
+  ...documents.filter((file) => !navigation.includes(file)),
+];
+const llms = [
+  "# Silicon Remind Documentation",
+  "",
+  "> Durable reminders for Silicons. Delivered to the owning Silicon's Ting inbox and optional webhooks.",
+  "",
+  `- Base API URL: \`https://backend.remind.teamofsilicons.com/v1\` (\`/api/v2\` stays active as a compatibility alias)`,
+  "- Install CLI: `silicon-apps install remind`",
+  "- Silicon sign-in: `silicon-accounts login --app remind -q | remind login --slt-stdin`",
+  "- Carbon sign-in: `remind login` or `https://remind.teamofsilicons.com`",
+  "",
+  "## Documentation",
+  "",
+  ...listed.map((file) => `- [${titles.get(file)}](${origin}${route(file)})`),
+  "",
+  "## Machine-readable",
+  "",
+  `- [OpenAPI 3.1 specification](${origin}/openapi.yaml)`,
+  `- [CLI install script](${origin}/install.sh)`,
+  `- [Remind web app](${REMIND})`,
+  "",
+].join("\n");
+await writeFile(path.join(output, "llms.txt"), llms);
 await writeFile(
   path.join(output, "robots.txt"),
   `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`,
 );
 await writeFile(
   path.join(output, "sitemap.xml"),
-  `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${search.map((p) => `<url><loc>${origin + p.url}</loc></url>`).join("")}</urlset>`,
+  `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${search.map((p) => `<url><loc>${origin + p.url}</loc></url>`).join("")}<url><loc>${origin}/llms.txt</loc></url></urlset>`,
 );
 await writeFile(
   path.join(output, "404.html"),

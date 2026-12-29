@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { freshSession } from "../lib/server/fresh";
 import type { StoredSession } from "../lib/server/session";
-import { exchangeCode, forgetRefreshes, refreshSession, revokeSession } from "../lib/server/tokens";
+import { exchangeCode, refreshSession, revokeSession } from "../lib/server/tokens";
 import { json, mockFetch, tokenBody, applyTestEnv } from "./env";
 
 const BASIC = `Basic ${Buffer.from("remind:sa_app_remind_testtesttesttesttesttest").toString("base64")}`;
@@ -18,7 +18,6 @@ const form = (init: RequestInit) => Object.fromEntries(new URLSearchParams(Strin
 let restore: () => void = () => undefined;
 beforeEach(() => {
   applyTestEnv();
-  forgetRefreshes();
 });
 afterEach(() => restore());
 

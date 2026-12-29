@@ -1,18 +1,17 @@
 //! Encrypted webhook subscriptions owned by Silicons.
 
 use chrono::{DateTime, Utc};
-use serde_json::json;
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
 use super::{
-    DESTINATION_COLUMNS, DESTINATION_RETURNING_COLUMNS, PostgresRepository, append_audit,
+    DESTINATION_COLUMNS, DESTINATION_RETURNING_COLUMNS, PostgresRepository,
     lifecycle::lock_owner_for_write, validate_owner_keys, validate_silicon_snapshot,
     validate_worker_limit,
 };
 use crate::infrastructure::postgres::{
     error::RepositoryError,
-    models::{AuditContext, HookDestinationRewrap, HookDestinationRow, NewHookDestination},
+    models::{HookDestinationRewrap, HookDestinationRow, NewHookDestination},
 };
 
 impl PostgresRepository {
@@ -28,7 +27,6 @@ impl PostgresRepository {
     pub async fn upsert_hook_destination(
         &self,
         destination: &NewHookDestination,
-        audit: &AuditContext,
     ) -> Result<HookDestinationRow, RepositoryError> {
         validate_hook_destination(destination)?;
         let mut transaction = self.pool.begin().await?;
@@ -59,20 +57,6 @@ impl PostgresRepository {
             .bind(destination.encryption_key_version)
             .fetch_one(&mut *transaction)
             .await?;
-        append_audit(
-            &mut transaction,
-            None,
-            audit,
-            "hook_destination.created",
-            "hook_destination",
-            Some(row.id.to_string()),
-            json!({
-                "silicon_id": destination.silicon_id,
-                "encryption_key_version": destination.encryption_key_version,
-                "version": row.version,
-            }),
-        )
-        .await?;
         transaction.commit().await?;
         Ok(row)
     }
@@ -166,33 +150,17 @@ impl PostgresRepository {
         &self,
         owner_keys: &[Uuid],
         disabled_at: DateTime<Utc>,
-        audit: &AuditContext,
     ) -> Result<bool, RepositoryError> {
         validate_owner_keys(owner_keys)?;
-        let mut transaction = self.pool.begin().await?;
-        let disabled: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        let disabled = sqlx::query(
             "UPDATE hook_destinations SET disabled_at = $1, version = version + 1 \
-             WHERE owner_principal_id = ANY($2) AND disabled_at IS NULL \
-             RETURNING id, org_id",
+             WHERE owner_principal_id = ANY($2) AND disabled_at IS NULL",
         )
         .bind(disabled_at)
         .bind(owner_keys)
-        .fetch_all(&mut *transaction)
+        .execute(&self.pool)
         .await?;
-        for (id, org_id) in &disabled {
-            append_audit(
-                &mut transaction,
-                org_id.as_deref(),
-                audit,
-                "hook_destination.disabled",
-                "hook_destination",
-                Some(id.to_string()),
-                json!({}),
-            )
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok(!disabled.is_empty())
+        Ok(disabled.rows_affected() > 0)
     }
 
     /// Disables one subscription stored under the given keys.
@@ -206,12 +174,11 @@ impl PostgresRepository {
         owner_keys: &[Uuid],
         destination_id: Uuid,
         disabled_at: DateTime<Utc>,
-        audit: &AuditContext,
     ) -> Result<bool, RepositoryError> {
         validate_owner_keys(owner_keys)?;
         let mut transaction = self.pool.begin().await?;
-        let (id, org_id) = sqlx::query_as::<_, (Uuid, Option<String>)>(
-            "SELECT id, org_id FROM hook_destinations \
+        let id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM hook_destinations \
              WHERE id = $1 AND owner_principal_id = ANY($2) FOR UPDATE",
         )
         .bind(destination_id)
@@ -229,18 +196,6 @@ impl PostgresRepository {
         .await?
         .rows_affected()
             > 0;
-        if changed {
-            append_audit(
-                &mut transaction,
-                org_id.as_deref(),
-                audit,
-                "hook_destination.disabled",
-                "hook_destination",
-                Some(destination_id.to_string()),
-                json!({}),
-            )
-            .await?;
-        }
         transaction.commit().await?;
         Ok(changed)
     }
@@ -285,22 +240,8 @@ impl PostgresRepository {
     pub async fn rewrap_hook_destination(
         &self,
         rewrap: &HookDestinationRewrap,
-        audit: &AuditContext,
     ) -> Result<bool, RepositoryError> {
         validate_destination_rewrap(rewrap)?;
-        let mut transaction = self.pool.begin().await?;
-        let current = sqlx::query_as::<_, (Option<String>, String, i16)>(
-            "SELECT org_id, silicon_id, encryption_key_version FROM hook_destinations \
-             WHERE id = $1 AND version = $2 AND disabled_at IS NULL FOR UPDATE",
-        )
-        .bind(rewrap.id)
-        .bind(rewrap.expected_version)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let Some((org_id, silicon_id, previous_key_version)) = current else {
-            transaction.commit().await?;
-            return Ok(false);
-        };
         let result = sqlx::query(
             "UPDATE hook_destinations SET \
                  endpoint_url_ciphertext = $1, endpoint_url_nonce = $2, \
@@ -315,28 +256,9 @@ impl PostgresRepository {
         .bind(rewrap.encryption_key_version)
         .bind(rewrap.id)
         .bind(rewrap.expected_version)
-        .execute(&mut *transaction)
+        .execute(&self.pool)
         .await?;
-        if result.rows_affected() != 1 {
-            transaction.commit().await?;
-            return Ok(false);
-        }
-        append_audit(
-            &mut transaction,
-            org_id.as_deref(),
-            audit,
-            "hook_destination.rewrapped",
-            "hook_destination",
-            Some(rewrap.id.to_string()),
-            json!({
-                "silicon_id": silicon_id,
-                "previous_key_version": previous_key_version,
-                "encryption_key_version": rewrap.encryption_key_version,
-            }),
-        )
-        .await?;
-        transaction.commit().await?;
-        Ok(true)
+        Ok(result.rows_affected() == 1)
     }
 }
 

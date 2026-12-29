@@ -137,7 +137,7 @@ pub fn tokens(access: &str, refresh: &str, kind: &str) -> Value {
         "membership_id": account["membership_id"], "account": account})
 }
 
-/// Remind's `GET /api/v2/auth/me` answer.
+/// Remind's `GET /v1/auth/me` answer.
 pub fn identity(kind: &str) -> Value {
     if kind == "carbon" {
         json!({"uuid": "aB3", "kind": "carbon", "id": "c:ada", "display_name": "Ada", "pfp_url": "",

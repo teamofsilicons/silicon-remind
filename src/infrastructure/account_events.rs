@@ -10,21 +10,111 @@
 use chrono::{DateTime, TimeZone as _, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use silicon_accounts_client::{WebhookEvent, WebhookPayload};
+use silicon_accounts_client::{
+    AccountsEvent, NewSubscription, SubscriptionChanges, SubscriptionDelivery, SubscriptionStatus,
+    Updates, WebhookEvent, WebhookPayload, parse_webhook,
+};
 use uuid::Uuid;
 
 use super::{
+    accounts::AccountsGateway,
     identity::{IdentityStore, Reread},
     postgres::{
-        ActorType, AuditContext, NewInternalEvent, OwnerCleanup, append_audit, cleanup_owner_data,
-        insert_internal_event_receipt, mark_internal_event_processed, validate_internal_event,
+        NewInternalEvent, OwnerCleanup, cleanup_owner_data, insert_internal_event_receipt,
+        mark_internal_event_processed, validate_internal_event,
     },
     testing::TestEnvironments,
 };
 use crate::{domain::is_valid_account_uuid, error::AppError};
 
-/// Receipt source for Silicon Accounts webhook deliveries.
+/// Receipt source for Silicon Accounts webhook deliveries and event stream messages.
 pub const SOURCE: &str = "silicon-accounts";
+
+/// Event stream updates Remind subscribes to. Named explicitly because defaults omit
+/// `custodian_change`; `access_removed` includes both `membership.signed_out` and
+/// `membership.access_removed`.
+pub const STREAM_UPDATES: &[&str] = &[
+    "id_change",
+    "display_name_change",
+    "pfp_change",
+    "custodian_change",
+    "access_removed",
+    "account_deleted",
+];
+
+/// Ensures Remind has an active `stream` subscription at Silicon Accounts carrying every update
+/// in [`STREAM_UPDATES`], so [`silicon_accounts_client::EventReceiver`] on `account_events` can
+/// connect.
+///
+/// # Errors
+///
+/// Returns an error if Silicon Accounts cannot be reached or refuses the subscription.
+pub async fn ensure_stream_subscription(gateway: &AccountsGateway) -> anyhow::Result<()> {
+    let app = gateway.app_client();
+    let wanted: Vec<String> = STREAM_UPDATES
+        .iter()
+        .map(|update| (*update).to_owned())
+        .collect();
+    let existing = app
+        .subscriptions()
+        .await
+        .map_err(|error| anyhow::anyhow!("listing account event subscriptions failed: {error}"))?;
+    if let Some(sub) = existing
+        .items
+        .into_iter()
+        .find(|sub| sub.delivery == SubscriptionDelivery::Stream)
+    {
+        let missing_updates = sub.updates.as_ref().is_some_and(|list| {
+            STREAM_UPDATES
+                .iter()
+                .any(|need| !list.iter().any(|have| have == need))
+        });
+        let paused = sub.status != SubscriptionStatus::Active;
+        if missing_updates || paused {
+            let changes = SubscriptionChanges {
+                updates: if missing_updates {
+                    Updates::Only(wanted)
+                } else {
+                    Updates::Defaults
+                },
+                status: paused.then_some(SubscriptionStatus::Active),
+                url: None,
+            };
+            app.update_subscription(&sub.id, &changes, None)
+                .await
+                .map_err(|error| {
+                    anyhow::anyhow!("updating account event stream subscription failed: {error}")
+                })?;
+        }
+        return Ok(());
+    }
+    let request = NewSubscription::stream().with_updates(Updates::Only(wanted));
+    match app.create_subscription(&request, None).await {
+        Ok(_) => Ok(()),
+        // Another worker copy created the stream subscription at the same time.
+        Err(error) if error.code() == "subscription_exists" => Ok(()),
+        Err(error) => Err(anyhow::anyhow!(
+            "creating account event stream subscription failed: {error}"
+        )),
+    }
+}
+
+/// Applies one event received from `GET /v1/events/stream?feed=account_events`.
+///
+/// # Errors
+///
+/// Returns a parse, database, or test-environment error so the stream retries the event.
+pub async fn apply_stream_event(
+    identity: &IdentityStore,
+    tests: Option<&TestEnvironments>,
+    event: &AccountsEvent,
+) -> Result<EventOutcome, AppError> {
+    let raw = serde_json::to_vec(&event.data)
+        .map_err(|_| body_invalid("The streamed event could not be serialized."))?;
+    let parsed = parse_webhook(&raw)
+        .map_err(|_| body_invalid("The streamed event is not a valid Silicon Accounts event."))?;
+    apply(identity, tests, &parsed, &raw).await
+}
 
 /// What happened to one delivery.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -133,35 +223,8 @@ pub async fn apply(
         transaction.commit().await?;
         return Ok(EventOutcome::Duplicate);
     };
-    let audit = AuditContext {
-        actor_type: ActorType::Application,
-        actor_id: SOURCE.to_owned(),
-        request_id: crate::request_context::current_request_id(),
-    };
-    let outcome = apply_payload(
-        &mut transaction,
-        event,
-        subject,
-        &reread,
-        occurred_at,
-        &audit,
-    )
-    .await?;
-    let processed = mark_internal_event_processed(&mut transaction, row.id, Utc::now()).await?;
-    append_audit(
-        &mut transaction,
-        None,
-        &audit,
-        "accounts_event.applied",
-        "internal_event_receipt",
-        Some(processed.id.to_string()),
-        json!({
-            "event_type": event.event_type,
-            "subject_uuid": subject,
-            "outcome": outcome.as_str(),
-        }),
-    )
-    .await?;
+    let outcome = apply_payload(&mut transaction, event, subject, &reread, occurred_at).await?;
+    mark_internal_event_processed(&mut transaction, row.id, Utc::now()).await?;
     transaction.commit().await?;
     // The authoritative re-read is written after the receipt so a duplicate
     // delivery never repeats it; it is an idempotent upsert.
@@ -178,7 +241,6 @@ async fn apply_payload(
     subject: Option<&str>,
     reread: &Reread,
     occurred_at: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> Result<EventOutcome, AppError> {
     let Some(uuid) = subject else {
         if !matches!(event.payload, WebhookPayload::Ping) {
@@ -246,10 +308,10 @@ async fn apply_payload(
             set_cutoff(transaction, uuid, occurred_at).await?;
         }
         WebhookPayload::MembershipAccessRemoved(_) => {
-            remove_access(transaction, uuid, occurred_at, audit).await?;
+            remove_access(transaction, uuid, occurred_at).await?;
         }
         WebhookPayload::AccountDeleted(_) => {
-            delete_account(transaction, uuid, occurred_at, audit).await?;
+            delete_account(transaction, uuid, occurred_at).await?;
         }
         _ => return Ok(EventOutcome::Ignored),
     }
@@ -298,7 +360,6 @@ async fn remove_access(
     transaction: &mut Tx<'_>,
     uuid: &str,
     occurred_at: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> Result<(), AppError> {
     ensure_row(transaction, uuid, None).await?;
     set_cutoff(transaction, uuid, occurred_at).await?;
@@ -316,7 +377,7 @@ async fn remove_access(
         > 0;
     if suspended {
         let keys = keys_in(transaction, uuid).await?;
-        cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Suspend, audit).await?;
+        cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Suspend).await?;
     }
     Ok(())
 }
@@ -329,7 +390,6 @@ pub(crate) async fn delete_account(
     transaction: &mut Tx<'_>,
     uuid: &str,
     occurred_at: DateTime<Utc>,
-    audit: &AuditContext,
 ) -> Result<(), AppError> {
     ensure_row(transaction, uuid, None).await?;
     set_cutoff(transaction, uuid, occurred_at).await?;
@@ -343,7 +403,7 @@ pub(crate) async fn delete_account(
     .execute(&mut **transaction)
     .await?;
     let keys = keys_in(transaction, uuid).await?;
-    cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Delete, audit).await?;
+    cleanup_owner_data(transaction, &keys, Utc::now(), OwnerCleanup::Delete).await?;
     for (table, left, right) in [
         ("reminder_viewers", "owner_uuid", "viewer_uuid"),
         ("silicon_allowances", "silicon_uuid", "allowed_uuid"),

@@ -3,15 +3,14 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use serde_json::json;
 use sqlx::{AssertSqlSafe, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
-use crate::domain::{ARCHIVE_RETENTION_DAYS, MAX_SCHEDULE_STATUS_BATCH_SIZE, ScheduleSection};
+use crate::domain::{MAX_SCHEDULE_STATUS_BATCH_SIZE, ScheduleSection};
 
 use super::{
     EXECUTION_COLUMNS, PostgresRepository, Reservation, SCHEDULE_COLUMNS,
-    SCHEDULE_RETURNING_COLUMNS, append_audit, complete_idempotency, decode_idempotent_response,
+    SCHEDULE_RETURNING_COLUMNS, complete_idempotency, decode_idempotent_response,
     lifecycle::{fail_schedule_unaccepted_executions, lock_owner_for_write},
     page_from_rows, push_owner_filter, reserve_idempotency, validate_idempotency_context,
     validate_idempotency_operation, validate_owner_keys, validate_public_limit,
@@ -20,9 +19,9 @@ use super::{
 use crate::infrastructure::postgres::{
     error::RepositoryError,
     models::{
-        ActorType, AuditContext, BulkScheduleStatusReplacement, CreateSchedule, ExecutionCursor,
-        ExecutionRow, IdempotencyContext, IdempotentMutation, ListSchedules, MutableScheduleStatus,
-        Page, ScheduleReplacement, ScheduleResponse, ScheduleRow, ScheduleStatusBatchResponse,
+        ActorType, BulkScheduleStatusReplacement, CreateSchedule, ExecutionCursor, ExecutionRow,
+        IdempotencyContext, IdempotentMutation, ListSchedules, MutableScheduleStatus, Page,
+        ScheduleReplacement, ScheduleResponse, ScheduleRow, ScheduleStatusBatchResponse,
         ScheduleStatusResponse, StoredIdempotentResponse,
     },
 };
@@ -299,7 +298,6 @@ impl PostgresRepository {
         &self,
         schedule: &CreateSchedule,
         idempotency: &IdempotencyContext,
-        audit: &AuditContext,
     ) -> Result<IdempotentMutation<ScheduleRow>, RepositoryError> {
         validate_create_schedule(schedule)?;
         validate_mutating_silicon(idempotency)?;
@@ -346,21 +344,6 @@ impl PostgresRepository {
             .bind(schedule.next_run_at)
             .fetch_one(&mut *transaction)
             .await?;
-        append_audit(
-            &mut transaction,
-            None,
-            audit,
-            "schedule.created",
-            "schedule",
-            Some(schedule.id.to_string()),
-            json!({
-                "owner_uuid": schedule.owner.uuid,
-                "owner_silicon_id": schedule.silicon_id,
-                "kind": schedule.schedule_kind,
-                "version": row.version,
-            }),
-        )
-        .await?;
         let response_body =
             serde_json::to_value(ScheduleResponse::new(&row, Some(&schedule.owner)))?;
         complete_idempotency(&mut transaction, reservation, 201, &response_body).await?;
@@ -383,7 +366,6 @@ impl PostgresRepository {
         &self,
         replacement: &ScheduleReplacement,
         idempotency: &IdempotencyContext,
-        audit: &AuditContext,
     ) -> Result<IdempotentMutation<ScheduleRow>, RepositoryError> {
         validate_schedule_replacement(replacement)?;
         validate_mutating_silicon(idempotency)?;
@@ -448,21 +430,6 @@ impl PostgresRepository {
             .fetch_optional(&mut *transaction)
             .await?
             .ok_or(RepositoryError::VersionConflict)?;
-        append_audit(
-            &mut transaction,
-            current.org_id.as_deref(),
-            audit,
-            "schedule.updated",
-            "schedule",
-            Some(replacement.schedule_id.to_string()),
-            json!({
-                "previous_version": current.version,
-                "version": row.version,
-                "status": row.status,
-                "kind": row.schedule_kind,
-            }),
-        )
-        .await?;
         let response_body =
             serde_json::to_value(ScheduleResponse::new(&row, Some(&replacement.owner)))?;
         complete_idempotency(&mut transaction, reservation, 200, &response_body).await?;
@@ -488,7 +455,6 @@ impl PostgresRepository {
         &self,
         replacement: &BulkScheduleStatusReplacement,
         idempotency: &IdempotencyContext,
-        audit: &AuditContext,
     ) -> Result<IdempotentMutation<Vec<ScheduleRow>>, RepositoryError> {
         validate_bulk_schedule_status_replacement(replacement)?;
         validate_mutating_silicon(idempotency)?;
@@ -508,8 +474,7 @@ impl PostgresRepository {
             });
         }
         let rows_by_id = lock_schedule_status_rows(&mut transaction, replacement).await?;
-        let rows =
-            apply_schedule_status_changes(&mut transaction, replacement, audit, rows_by_id).await?;
+        let rows = apply_schedule_status_changes(&mut transaction, replacement, rows_by_id).await?;
         let response_body = serde_json::to_value(ScheduleStatusBatchResponse {
             items: rows.iter().map(ScheduleStatusResponse::from).collect(),
         })?;
@@ -533,23 +498,21 @@ impl PostgresRepository {
         owner_keys: &[Uuid],
         schedule_id: Uuid,
         archived_at: DateTime<Utc>,
-        audit: &AuditContext,
     ) -> Result<bool, RepositoryError> {
         validate_owner_keys(owner_keys)?;
         let mut transaction = self.pool.begin().await?;
         lock_first_owner(&mut transaction, owner_keys).await?;
-        let (status, deleted_at, org_id) =
-            sqlx::query_as::<_, (String, Option<DateTime<Utc>>, Option<String>)>(
-                "SELECT status, deleted_at, org_id FROM schedules \
+        let (status, deleted_at) = sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
+            "SELECT status, deleted_at FROM schedules \
                  WHERE owner_principal_id = ANY($1) AND id = $2 \
                    AND (purge_after IS NULL OR purge_after > clock_timestamp()) \
                  FOR UPDATE",
-            )
-            .bind(owner_keys)
-            .bind(schedule_id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .ok_or(RepositoryError::NotFound)?;
+        )
+        .bind(owner_keys)
+        .bind(schedule_id)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or(RepositoryError::NotFound)?;
 
         let newly_archived = status != "completed" && deleted_at.is_none();
         if newly_archived {
@@ -562,39 +525,12 @@ impl PostgresRepository {
             .execute(&mut *transaction)
             .await?;
         }
-        let executions_cancelled = fail_schedule_unaccepted_executions(
+        fail_schedule_unaccepted_executions(
             &mut transaction,
             &[schedule_id],
             OWNER_ARCHIVE_FAILURE_REASON,
         )
         .await?;
-        if newly_archived {
-            append_audit(
-                &mut transaction,
-                org_id.as_deref(),
-                audit,
-                "schedule.archived",
-                "schedule",
-                Some(schedule_id.to_string()),
-                json!({
-                    "reason": "owner_requested",
-                    "retention_days": ARCHIVE_RETENTION_DAYS,
-                    "executions_cancelled": executions_cancelled,
-                }),
-            )
-            .await?;
-        } else if executions_cancelled > 0 {
-            append_audit(
-                &mut transaction,
-                org_id.as_deref(),
-                audit,
-                "schedule.delivery_cancelled_after_archive_request",
-                "schedule",
-                Some(schedule_id.to_string()),
-                json!({ "executions_cancelled": executions_cancelled }),
-            )
-            .await?;
-        }
         transaction.commit().await?;
         Ok(newly_archived)
     }
@@ -800,7 +736,6 @@ fn validate_locked_schedule_status_rows(
 async fn apply_schedule_status_changes(
     transaction: &mut Transaction<'_, Postgres>,
     replacement: &BulkScheduleStatusReplacement,
-    audit: &AuditContext,
     mut rows_by_id: HashMap<Uuid, ScheduleRow>,
 ) -> Result<Vec<ScheduleRow>, RepositoryError> {
     let update_sql = format!(
@@ -827,21 +762,6 @@ async fn apply_schedule_status_changes(
             .fetch_optional(&mut **transaction)
             .await?
             .ok_or(RepositoryError::VersionConflict)?;
-        append_audit(
-            transaction,
-            current.org_id.as_deref(),
-            audit,
-            "schedule.status_changed",
-            "schedule",
-            Some(change.id.to_string()),
-            json!({
-                "previous_version": current.version,
-                "version": row.version,
-                "previous_status": current.status,
-                "status": row.status,
-            }),
-        )
-        .await?;
         rows.push(row);
     }
     Ok(rows)

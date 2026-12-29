@@ -1,61 +1,30 @@
 //! Unauthenticated operational health endpoints.
+//!
+//! `/healthz` and `/health` answer a plain `"ok"` without exposing versions, counts, or addresses.
+//! `/readyz` checks only Remind's main database and says `"unavailable"` as soon as the copy is
+//! stopping or cannot serve.
 
-use axum::{Json, extract::State};
-use serde::Serialize;
+use axum::{
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse as _, Response},
+};
 
-use crate::{api::ApiState, error::AppError, infrastructure::postgres};
+use crate::{api::ApiState, infrastructure::postgres};
 
 /// Process liveness; does not contact dependencies.
-pub async fn live() -> Json<HealthResponse> {
-    Json(HealthResponse {
-        service: "silicon-remind",
-        status: "ok",
-        version: env!("CARGO_PKG_VERSION"),
-    })
+pub async fn live() -> &'static str {
+    "ok"
 }
 
 /// For a pod: asks only Remind's own database, so that a slow neighbour or a missing test
 /// database never takes every copy out, and says no as soon as this copy is stopping.
-///
-/// # Errors
-///
-/// Returns dependency unavailable while stopping or when PostgreSQL does not answer.
-pub async fn can_serve(State(state): State<ApiState>) -> Result<Json<HealthResponse>, AppError> {
+pub async fn can_serve(State(state): State<ApiState>) -> Response {
     if state.stopping.is_stopping() {
-        return Err(AppError::DependencyUnavailable {
-            dependency: "stopping",
-        });
+        return (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response();
     }
-    main_database(&state).await?;
-    Ok(live().await)
-}
-
-async fn main_database(state: &ApiState) -> Result<(), AppError> {
-    postgres::health_check(state.repository.pool())
-        .await
-        .map_err(|_| AppError::DependencyUnavailable {
-            dependency: "postgresql",
-        })
-}
-
-/// Dependency readiness backed by PostgreSQL migration and schema validation.
-///
-/// # Errors
-///
-/// Returns dependency unavailable when PostgreSQL does not answer or its schema
-/// does not satisfy the migrations embedded in this binary.
-pub async fn ready(State(state): State<ApiState>) -> Result<Json<HealthResponse>, AppError> {
-    main_database(&state).await?;
-    if let Some(tests) = &state.tests {
-        tests.health_check().await?;
+    match postgres::health_check(state.repository.pool()).await {
+        Ok(()) => (StatusCode::OK, "ok").into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable").into_response(),
     }
-    Ok(live().await)
-}
-
-/// Lightweight liveness/readiness payload.
-#[derive(Debug, Serialize)]
-pub struct HealthResponse {
-    service: &'static str,
-    status: &'static str,
-    version: &'static str,
 }

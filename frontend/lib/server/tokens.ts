@@ -149,6 +149,3 @@ export async function revokeSession(session: Pick<StoredSession, "rt"> & Partial
     return false;
   }
 }
-
-/** Compatibility for callers that previously reset the process-local cache. State is now durable. */
-export function forgetRefreshes(): void {}

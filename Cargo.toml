@@ -35,7 +35,6 @@ path = "src/bin/remind_migrate.rs"
 [dependencies]
 aes-gcm = "0.10.3"
 anyhow = "1.0.100"
-async-trait = "0.1.89"
 axum = { version = "0.8.9", features = ["http2", "json", "macros", "matched-path"] }
 base64 = "0.22.1"
 bytes = "1.11.0"
@@ -56,9 +55,8 @@ secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 sha2 = "0.10.9"
-silicon-accounts-client = "0.10.0"
+silicon-accounts-client = "0.11.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-ring-native-roots", "uuid"] }
-subtle = "2.6.1"
 thiserror = "2.0.17"
 tokio = { version = "1.53.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5.2", features = ["buffer", "limit", "load-shed", "timeout", "util"] }

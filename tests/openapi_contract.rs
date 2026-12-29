@@ -192,8 +192,9 @@ fn contract_exposes_exactly_the_documented_public_operations() -> Result<()> {
         ),
         ("get", "/testing-environment", "currentEnvironment"),
         ("post", "/testing-environment/cleanings", "cleanEnvironment"),
-        ("get", "/health/live", "healthLive"),
-        ("get", "/health/ready", "healthReady"),
+        ("get", "/healthz", "healthz"),
+        ("get", "/health", "health"),
+        ("get", "/readyz", "readyz"),
         ("post", "/webhook/", "receiveAccountsWebhook"),
         ("get", "/schedules", "listSchedules"),
         ("patch", "/schedules", "updateScheduleStatuses"),
@@ -230,8 +231,8 @@ fn authentication_and_shared_parameter_definitions_are_stable() -> Result<()> {
     );
     ensure!(
         document.pointer("/servers/0/url")
-            == Some(&json!("https://backend.remind.teamofsilicons.com/api/v2")),
-        "the public contract is served under /api/v2"
+            == Some(&json!("https://backend.remind.teamofsilicons.com/v1")),
+        "the public contract is served under /v1"
     );
     ensure!(
         document.pointer("/components/securitySchemes/bearerAuth/type")
@@ -765,7 +766,9 @@ fn core_execution_error_and_pagination_schemas_are_stable() -> Result<()> {
     ensure!(
         document.pointer("/components/schemas/Error/required") == Some(&json!(["error"]))
             && document.pointer("/components/schemas/Error/properties/error/required")
-                == Some(&json!(["code", "message", "request_id"]))
+                == Some(&json!(["code", "message", "hint", "request_id"]))
+            && document.pointer("/components/schemas/Error/properties/error/properties/hint/type",)
+                == Some(&Value::String("string".to_owned()))
             && document
                 .pointer("/components/schemas/Error/properties/error/properties/request_id/type",)
                 == Some(&Value::String("string".to_owned())),

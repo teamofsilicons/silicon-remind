@@ -1,13 +1,13 @@
 # Remind in pods
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
 A pod is one running copy of a program in its own small box. Kubernetes starts and stops pods as needed, so no copy may
 keep anything for itself. This folder holds the proof that Remind works like that.
-[../pod.yaml](../pod.yaml) says what Remind needs to run, and `docker build .` in the root makes the image. Nothing of
-this is live yet: today's server is described in [../README.md](../README.md).
+[../pod.yaml](../pod.yaml) says what Remind needs to run, and `docker build .` in the root makes the image. How
+a release goes live is in [../README.md](../README.md).
 
 One image, two programs:
 
@@ -121,4 +121,4 @@ On GitHub's ARM machines, 26 December 2026. The sizes in [../pod.yaml](../pod.ya
   nothing. Every secret is made up in the right format, also the encryption keys, so saved webhook addresses cannot be
   read there.
 - **The worker needs `REMIND_WORKER_OPERATIONAL_BIND_ADDR=0.0.0.0:8080`** in a pod. Without it, it answers its health
-  checks only on its own machine, as on today's server.
+  checks only on its own machine.

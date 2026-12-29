@@ -1,4 +1,4 @@
-//! One method per Remind API operation (contract 2). Paths are relative to `/api/v2`.
+//! One method per Remind API operation. Paths are relative to `/v1`.
 use crate::{Client, Error, Mutation, Result, models};
 use reqwest::Method;
 use uuid::Uuid;
@@ -27,14 +27,23 @@ impl Client {
         self.json(self.request(Method::GET, "/api/versions")?).await
     }
 
-    /// `GET /health/live` or `/health/ready`.
+    /// `GET /healthz` or `/readyz`.
     pub async fn health(&self, ready: bool) -> Result<models::Health> {
-        let path = if ready {
-            "/health/ready"
-        } else {
-            "/health/live"
-        };
-        self.json(self.request(Method::GET, path)?).await
+        let path = if ready { "/readyz" } else { "/healthz" };
+        let bytes = self.raw(self.request(Method::GET, path)?).await?;
+        if let Ok(parsed) = serde_json::from_slice::<models::Health>(&bytes) {
+            return Ok(parsed);
+        }
+        let status = std::str::from_utf8(&bytes)
+            .ok()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::Decode)?;
+        Ok(models::Health {
+            service: "silicon-remind".to_owned(),
+            status: status.to_owned(),
+            version: String::new(),
+        })
     }
 
     /// `GET /auth/me`: the signed-in account as Remind sees it.

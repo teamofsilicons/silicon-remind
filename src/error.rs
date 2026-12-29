@@ -96,6 +96,8 @@ pub struct PublicError {
     pub code: Cow<'static, str>,
     /// Human-readable non-sensitive summary.
     pub message: Cow<'static, str>,
+    /// Actionable next step for the caller.
+    pub hint: Cow<'static, str>,
     /// Correlation identifier for support and logs.
     pub request_id: String,
 }
@@ -235,6 +237,98 @@ impl AppError {
         }
     }
 
+    fn public_hint(&self) -> Cow<'static, str> {
+        let code = self.code();
+        Cow::Borrowed(match code.as_ref() {
+            "timezone_required" => {
+                "Include a valid IANA timezone such as \"UTC\" or \"Asia/Kolkata\" in the `timezone` field."
+            }
+            "validation_failed" => {
+                "Check the request fields and headers against the API reference and try again."
+            }
+            "token_expired"
+            | "token_revoked"
+            | "token_unknown_key"
+            | "token_wrong_audience"
+            | "token_wrong_issuer"
+            | "token_kind_mismatch"
+            | "token_missing_claim"
+            | "token_bad_signature"
+            | "token_malformed"
+            | "legacy_token_rejected"
+            | "account_uuid_migrated"
+            | "access_removed" => {
+                "Sign in again with `remind login` (or refresh your Silicon Accounts access token) and retry."
+            }
+            "account_deleted" => {
+                "This account was deleted and can no longer be used; sign in with an active account."
+            }
+            "proof_as_bearer" => "Send the verification proof as `Authorization: Proof sap_...`.",
+            "proof_not_accepted"
+            | "proof_kind_not_accepted"
+            | "proof_scope_missing"
+            | "proof_issuer_not_allowed"
+            | "proof_invalid" => {
+                "Use a valid User verification proof with the `remind.schedules.read` scope on read routes, or send the account's own Bearer access token."
+            }
+            "unauthenticated" => {
+                "Sign in with `remind login` and send `Authorization: Bearer <access token>`."
+            }
+            "test_environment_required" | "test_key_not_allowed_here" => {
+                "Send `X-Remind-Test-Key` only on data routes; omit it when managing test environments."
+            }
+            "forbidden" => "Verify that the signed-in account has permission for this action.",
+            "not_found" => {
+                "Check the resource identifier and that the signed-in account can view it."
+            }
+            "idempotency_conflict" => {
+                "Send a new `Idempotency-Key` for a different request body, or retry with the original body."
+            }
+            "idempotency_in_progress" => "Wait briefly and retry with the same `Idempotency-Key`.",
+            "schedule_version_conflict" | "invalid_schedule_state" => {
+                "Re-read the reminder's current state and retry if the change still applies."
+            }
+            "webhook_not_configured" => {
+                "Configure a webhook destination first with `PUT /v1/webhook` or `POST /v1/webhooks`."
+            }
+            "account_reminder_limit" | "test_reminder_limit" => {
+                "Delete or wait for archived reminders to purge before creating new ones."
+            }
+            "account_subscription_limit" => {
+                "Remove an unused webhook subscription before adding another."
+            }
+            "test_environment_name_taken" => {
+                "Choose a different name or delete the existing test environment."
+            }
+            "rate_limited" => "Wait for the seconds in `Retry-After` before trying again.",
+            "request_timeout" => "Retry the request shortly; use a smaller batch if applicable.",
+            "payload_too_large" => "Reduce the request body size below the 1 MiB limit and retry.",
+            "method_not_allowed" => {
+                "Check the HTTP method supported by this route in `openapi.yaml`."
+            }
+            "dependency_unavailable" => {
+                "Retry shortly; a required dependency is temporarily unavailable."
+            }
+            "webhook_signature_invalid" | "webhook_body_invalid" => {
+                "Sign the exact raw body with Remind's current webhook secret and a fresh timestamp."
+            }
+            _ => match self.status_code() {
+                StatusCode::UNAUTHORIZED => "Sign in again with `remind login` and retry.",
+                StatusCode::FORBIDDEN => {
+                    "Check that this account is allowed to perform the action."
+                }
+                StatusCode::NOT_FOUND => "Check the path and resource ID and try again.",
+                StatusCode::CONFLICT => "Re-read the resource state and retry.",
+                StatusCode::TOO_MANY_REQUESTS => "Wait and retry after the `Retry-After` interval.",
+                StatusCode::SERVICE_UNAVAILABLE => "Retry shortly.",
+                StatusCode::UNPROCESSABLE_ENTITY | StatusCode::BAD_REQUEST => {
+                    "Fix the request input and try again."
+                }
+                _ => "Retry the request; include the `request_id` if you report a bug.",
+            },
+        })
+    }
+
     fn record_diagnostic(&self) {
         match self {
             Self::DependencyUnavailable { dependency } => {
@@ -269,6 +363,7 @@ impl axum::response::IntoResponse for AppError {
                 error: PublicError {
                     code: self.code(),
                     message: self.public_message(),
+                    hint: self.public_hint(),
                     request_id: crate::request_context::current_request_id_or_unavailable(),
                 },
             }),
@@ -332,7 +427,6 @@ impl From<crate::infrastructure::postgres::RepositoryError> for AppError {
             ),
             RepositoryError::IdempotencyConflict => Self::conflict("idempotency_conflict"),
             RepositoryError::IdempotencyIncomplete => Self::conflict("idempotency_in_progress"),
-            RepositoryError::EventReceiptConflict => Self::conflict("event_id_conflict"),
             RepositoryError::SiliconUnavailable => Self::described(
                 StatusCode::CONFLICT,
                 "silicon_unavailable",
@@ -375,6 +469,11 @@ mod tests {
         assert_eq!(value["error"]["code"], "not_found");
         assert_eq!(value["error"]["request_id"], "req_42");
         assert!(value["error"].get("message").is_some());
+        assert!(
+            value["error"]["hint"]
+                .as_str()
+                .is_some_and(|hint| !hint.is_empty())
+        );
         Ok(())
     }
 

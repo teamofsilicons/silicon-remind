@@ -146,7 +146,6 @@ async fn a_due_reminder_reaches_ting_without_a_hook_and_retries_only_the_failed_
     let tick = async || -> anyhow::Result<()> {
         materialize_due(
             &state.repository,
-            "e2e",
             state.repository.now().await?,
             4,
             &Metrics::new(),

@@ -49,8 +49,6 @@ export function forwardRequestHeaders(incoming: Headers, token: string, client: 
     if (value !== null) out.set(name, value);
   }
   for (const [name, value] of Object.entries(client)) out.set(name, value);
-  const optOut = appConfig.api?.telemetryOptOut;
-  if (optOut) out.set(optOut.toLowerCase(), "off");
   out.set("authorization", `Bearer ${token}`);
   return out;
 }
@@ -87,5 +85,6 @@ export function upstreamPath(rest: string): string | null {
 
 /** Where the service answers a path: under its versioned base, except its health checks, which live at its root. */
 export function serviceUrl(base: string, path: string): string {
-  return path.startsWith("/health/") ? new URL(path, base).href : `${base}${path}`;
+  const isHealth = path === "/health" || path === "/healthz" || path === "/readyz" || path.startsWith("/health/");
+  return isHealth ? new URL(path, base).href : `${base}${path}`;
 }

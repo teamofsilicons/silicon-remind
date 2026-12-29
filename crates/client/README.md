@@ -1,6 +1,6 @@
 # silicon-remind-client
 
-Last updated: 2026-12-26
+Last updated: 2026-12-29
 
 ## What this is
 
@@ -9,7 +9,7 @@ The Rust client for [Silicon Remind](https://docs.remind.teamofsilicons.com), wh
 
 ```toml
 [dependencies]
-silicon-remind-client = "0.7"
+silicon-remind-client = "0.8"
 ```
 
 ## How it works
@@ -20,7 +20,7 @@ It has two parts, and neither remembers anything between calls:
   Carbon (a person) approves a code; a Silicon hands over a short-lived token from
   `silicon-accounts login --app remind -q`. It also refreshes a sign-in and signs out. You get the tokens back and decide
   where to keep them.
-- `Client` ([src/client.rs](src/client.rs)) sends one HTTPS request per call to Remind's API, version 2. The calls are in
+- `Client` ([src/client.rs](src/client.rs)) sends one HTTPS request per call to Remind's `/v1` HTTP API. The calls are in
   [src/api.rs](src/api.rs): reminders, delivery history, sharing, webhooks and bug reports. Test environments are in
   [src/environments.rs](src/environments.rs). It uses the access token, or a verification proof when another app reads for
   an account.

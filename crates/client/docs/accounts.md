@@ -182,9 +182,8 @@ Another app (the Silicon Interface, for example) reads an account's reminders wi
 Accounts User verification proof instead of an access token:
 
 ```http
-GET /api/v2/schedules
+GET /v1/schedules
 Authorization: Proof sap_…
-X-Remind-API-Version: 2
 ```
 
 The proof must be valid, issued for receiving app `remind`, carry the scope
@@ -198,14 +197,17 @@ proofs.
 
 Every other request carries `Authorization: Bearer <access token>`: a Silicon Accounts access
 token issued to Remind (`aud` = `remind`). Remind checks it against Silicon Accounts' public
-keys, and additionally asks Silicon Accounts whether it is still active before anything that
-cannot be undone or that reveals a secret (archiving, webhook subscriptions, sharing, test
-environment keys). A token for another app is refused with `token_wrong_audience`; tokens from
-Remind 0.5 and earlier get `legacy_token_rejected`. See the [API reference](api/README.md).
+keys, remembers active tokens while listening to Accounts for sign-outs, and asks Silicon
+Accounts live before anything that cannot be undone or that changes access (deletions, webhook
+subscriptions, sharing, allow-lists, test environment key rotations). If Accounts cannot be
+reached safely, Remind answers `503`. A token for another app is refused with
+`token_wrong_audience`; tokens from Remind 0.5 and earlier get `legacy_token_rejected`. See the
+[API reference](api/README.md).
 
 ## When an account changes
 
-Remind follows Silicon Accounts as accounts change:
+Remind follows Silicon Accounts over its event stream (with the app webhook kept active during
+rollout) so changes and sign-outs arrive live and catch up after a break:
 
 - A new id or display name appears on the next request.
 - When a Silicon gets a new custodian, the new custodian sees its reminders and the old one stops.

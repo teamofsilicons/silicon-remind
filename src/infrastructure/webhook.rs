@@ -63,7 +63,7 @@ pub struct WebhookReceipt {
 }
 
 /// Failure category used by the durable retry policy.
-#[derive(Debug, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum WebhookDeliveryError {
     /// A transient or ambiguous outcome that is safe to retry idempotently.
     #[error("Webhook delivery can be retried: {reason}")]

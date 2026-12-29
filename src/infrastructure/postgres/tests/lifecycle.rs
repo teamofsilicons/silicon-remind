@@ -42,7 +42,7 @@ async fn account_deletion_archives_disables_revokes_and_is_replay_safe() -> anyh
     let pending = seed_execution(&database.pool, schedule, "si:doomed", now).await?;
     database
         .repository
-        .upsert_hook_destination(&destination(key), &super::service_audit())
+        .upsert_hook_destination(&destination(key))
         .await?;
     seed_account(&database.pool, "Ada", ActorKind::Carbon, "c:ada", None).await?;
     crate::infrastructure::sharing::grant(&database.pool, "Doom", "Ada", "Doom").await?;
@@ -378,7 +378,7 @@ async fn first_reminder_needs_no_webhook_and_a_deleted_owner_cannot_create() -> 
     assert!(matches!(
         database
             .repository
-            .upsert_hook_destination(&destination(first.storage_key), &super::service_audit())
+            .upsert_hook_destination(&destination(first.storage_key))
             .await,
         Err(RepositoryError::SiliconUnavailable)
     ));
@@ -515,7 +515,7 @@ async fn lookup_deletion_cleans_data_and_late_active_summary_cannot_restore_prof
         seed_due_schedule(&database.pool, "Doom", "si:doomed", now, "recurring").await?;
     database
         .repository
-        .upsert_hook_destination(&destination(key), &super::service_audit())
+        .upsert_hook_destination(&destination(key))
         .await?;
     let summary = serde_json::from_value(
         json!({"uuid":"Doom","id":"si:doomed","kind":"silicon","status":"deleted"}),

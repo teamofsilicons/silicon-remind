@@ -29,8 +29,8 @@ use std::{
 use secrecy::{ExposeSecret as _, SecretString};
 use sha2::{Digest as _, Sha256};
 use silicon_accounts_client::{
-    AccountSummary, AccountsClient, AppUser, Claims, Error as ClientError, Jwks, ProofVerification,
-    TokenError, ValidProof, VerifyOptions,
+    AccountSummary, AccountsClient, AppUser, Claims, Error as ClientError, EventFeed,
+    EventReceiver, Jwks, ProofVerification, TokenChecker, TokenError, ValidProof, VerifyOptions,
 };
 use tokio::sync::{Mutex, RwLock};
 
@@ -94,12 +94,14 @@ impl std::fmt::Debug for AccountsGateway {
 
 struct Inner {
     client: AccountsClient,
+    checker: TokenChecker,
     app_id: String,
     app_secret: SecretString,
     /// The backend's origin, without a trailing slash.
     backend: String,
     trust: RwLock<Option<CachedTrust>>,
     jwks_fetch: Mutex<Option<Instant>>,
+    last_rotation: Mutex<Option<Instant>>,
     proofs: Mutex<ProofCache>,
     lookups: Mutex<LookupState>,
     limits: SharedLimits,
@@ -145,14 +147,21 @@ impl AccountsGateway {
             .max_retries(1)
             .build()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let checker = TokenChecker::new(
+            client.clone(),
+            &settings.app_id,
+            settings.app_secret.expose_secret(),
+        );
         Ok(Self {
             inner: Arc::new(Inner {
                 client,
+                checker,
                 app_id: settings.app_id.clone(),
                 app_secret: settings.app_secret.clone(),
                 backend,
                 trust: RwLock::new(None),
                 jwks_fetch: Mutex::new(None),
+                last_rotation: Mutex::new(None),
                 proofs: Mutex::new(HashMap::new()),
                 lookups: Mutex::new(LookupState::default()),
                 limits,
@@ -180,28 +189,62 @@ impl AccountsGateway {
             Ok(claims) => Ok(claims),
             Err(ClientError::Token(TokenError::UnknownKey { .. })) => {
                 let trust = self.trust(true).await?;
-                silicon_accounts_client::verify_access_token(&trust.jwks, token, &trust.verify)
-                    .map_err(|error| self.rejected(&error, &trust.jwks))
+                let claims =
+                    silicon_accounts_client::verify_access_token(&trust.jwks, token, &trust.verify)
+                        .map_err(|error| self.rejected(&error, &trust.jwks))?;
+                *self.inner.last_rotation.lock().await = Some(Instant::now());
+                Ok(claims)
             }
             Err(error) => Err(self.rejected(&error, &trust.jwks)),
         }
     }
 
-    /// Asks Silicon Accounts whether an access token is still active (revocation
-    /// shows here at once, unlike local verification).
+    /// Whether an access token is still active. Normal requests use [`TokenChecker::check`]
+    /// (remembered until sign-out arrives over the `sign_outs` feed); deletions and access changes
+    /// pass `live = true` to ask Silicon Accounts right now via [`TokenChecker::check_live`].
     ///
     /// # Errors
     ///
     /// Returns [`AccountsError::Unavailable`] when Silicon Accounts cannot answer.
-    pub async fn token_is_active(&self, token: &str) -> Result<bool, AccountsError> {
-        let live = self
-            .app_client()
-            .introspect(token)
-            .await
-            .map_err(|error| unavailable(&error))?;
-        Ok(live.active
-            && live.token_type.as_deref() == Some("access_token")
-            && live.client_id.as_deref() == Some(self.app_id()))
+    pub async fn token_is_active(&self, token: &str, live: bool) -> Result<bool, AccountsError> {
+        let mut checked = if live {
+            self.inner.checker.check_live(token).await
+        } else {
+            self.inner.checker.check(token).await
+        }
+        .map_err(|error| unavailable(&error))?;
+        // TokenChecker throttles JWKS refetches for 30 s even after its cold fetch; if we just
+        // verified a newly rotated signing key, confirm directly with introspection until its
+        // own JWKS window passes.
+        if !checked.active
+            && self
+                .inner
+                .last_rotation
+                .lock()
+                .await
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(35))
+        {
+            checked = self
+                .app_client()
+                .introspect(token)
+                .await
+                .map_err(|error| unavailable(&error))?;
+        }
+        Ok(checked.active
+            && checked.token_type.as_deref() == Some("access_token")
+            && checked.client_id.as_deref() == Some(self.app_id()))
+    }
+
+    /// Builds an [`EventReceiver`] for `feed` under `receiver_name`.
+    #[must_use]
+    pub(crate) fn event_receiver(&self, feed: EventFeed, receiver_name: &str) -> EventReceiver {
+        EventReceiver::new(
+            self.inner.client.clone(),
+            &self.inner.app_id,
+            self.inner.app_secret.expose_secret(),
+            feed,
+            receiver_name,
+        )
     }
 
     pub(crate) fn app_client(&self) -> silicon_accounts_client::AppClient<'_> {

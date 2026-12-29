@@ -36,4 +36,12 @@ for (const page of pages) {
     checks++;
   }
 }
-console.log(`Verified ${pages.length} pages and ${checks} local links/assets.`);
+const llms = await readFile(path.join(root, "llms.txt"), "utf8");
+if (!llms.startsWith("# ") || !llms.includes(`${DOCS}/openapi.yaml`))
+  throw new Error("llms.txt is missing its heading or OpenAPI link");
+for (const page of pages) {
+  const rel = "/" + path.relative(root, page).replace(/index\.html$/, "");
+  if (!llms.includes(`${DOCS}${rel}`))
+    throw new Error(`llms.txt is missing page link ${DOCS}${rel}`);
+}
+console.log(`Verified ${pages.length} pages, llms.txt, and ${checks} local links/assets.`);

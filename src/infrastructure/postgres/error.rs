@@ -12,9 +12,6 @@ pub enum RepositoryError {
     /// A committed reservation was found without its response.
     #[error("the idempotency reservation is incomplete")]
     IdempotencyIncomplete,
-    /// An internal event ID was reused with a different payload.
-    #[error("the internal event ID was already used for a different payload")]
-    EventReceiptConflict,
     /// The IAM principal has no active, provisioned Silicon binding.
     #[error("the Silicon identity is unavailable for schedule mutation")]
     SiliconUnavailable,
