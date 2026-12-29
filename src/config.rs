@@ -42,7 +42,7 @@ pub const SCHEDULES_READ_SCOPE: &str = "remind.schedules.read";
 /// Every proof scope Remind honours.
 pub const PROOF_SCOPES: &[&str] = &[SCHEDULES_READ_SCOPE];
 
-/// Variables from the Silicon IAM and Honeycomb era that Remind now ignores.
+/// Variables from the Silicon IAM and Honeycomb era (or retired retry limits) that Remind now ignores.
 pub const RETIRED_VARIABLES: &[&str] = &[
     "REMIND_IAM_BASE_URL",
     "REMIND_IAM_APP_ID",
@@ -52,6 +52,7 @@ pub const RETIRED_VARIABLES: &[&str] = &[
     "REMIND_INTERNAL_API_TOKEN",
     "REMIND_HONEYCOMB_SERVICE_TOKEN",
     "REMIND_HONEYCOMB_BASE_URL",
+    "REMIND_RETRY_MAX_ATTEMPTS",
 ];
 
 /// Fully validated settings shared by the API and worker composition roots.
@@ -336,8 +337,8 @@ pub struct WorkerSettings {
 /// Delivery retry policy.
 #[derive(Clone, Debug)]
 pub struct RetrySettings {
-    /// Maximum total delivery attempts, including the initial attempt.
-    pub max_attempts: u16,
+    /// How long Remind keeps retrying transient failures before giving up (default 72 hours / 3 days).
+    pub window: Duration,
     /// Base delay before exponential backoff is applied.
     pub base_delay: Duration,
     /// Upper bound for an individual retry delay.
@@ -431,7 +432,7 @@ impl Settings {
             lease_duration: duration_secs(source, "REMIND_WORKER_LEASE_SECONDS", 60)?,
         };
         let retry = RetrySettings {
-            max_attempts: parse_or(source, "REMIND_RETRY_MAX_ATTEMPTS", "8")?,
+            window: duration_hours(source, "REMIND_RETRY_WINDOW_HOURS", 72)?,
             base_delay: duration_secs(source, "REMIND_RETRY_BASE_DELAY_SECONDS", 30)?,
             max_delay: duration_secs(source, "REMIND_RETRY_MAX_DELAY_SECONDS", 3_600)?,
             jitter_percent: parse_or(source, "REMIND_RETRY_JITTER_PERCENT", "20")?,
@@ -927,12 +928,6 @@ fn validate_cross_field_policy(settings: &Settings) -> Result<(), SettingsError>
             "must exceed the webhook timeout, two database operation budgets, the poll interval, and a five-second safety margin",
         ));
     }
-    if retry.max_attempts == 0 {
-        return Err(invalid(
-            "REMIND_RETRY_MAX_ATTEMPTS",
-            "must be greater than zero",
-        ));
-    }
     if retry.max_delay < retry.base_delay {
         return Err(invalid(
             "REMIND_RETRY_MAX_DELAY_SECONDS",
@@ -1377,7 +1372,7 @@ mod tests {
             SocketAddr::from(([127, 0, 0, 1], 9090))
         );
         assert_eq!(settings.worker.max_delivery_concurrency.get(), 16);
-        assert_eq!(settings.retry.max_attempts, 8);
+        assert_eq!(settings.retry.window, std::time::Duration::from_hours(72));
         assert!(settings.encryption.current_key().is_some());
 
         assert_eq!(
@@ -1668,6 +1663,27 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn retry_window_defaults_to_three_days_and_can_be_configured() -> Result<(), SettingsError> {
+        let mut source = valid_source();
+        source
+            .0
+            .insert("REMIND_RETRY_WINDOW_HOURS", "24".to_owned());
+        source.0.insert("REMIND_RETRY_MAX_ATTEMPTS", "8".to_owned());
+        let settings = Settings::from_source(&source)?;
+        assert_eq!(settings.retry.window, std::time::Duration::from_hours(24));
+
+        source.0.insert("REMIND_RETRY_WINDOW_HOURS", "0".to_owned());
+        assert!(matches!(
+            Settings::from_source(&source),
+            Err(SettingsError::Invalid {
+                name: "REMIND_RETRY_WINDOW_HOURS",
+                ..
+            })
+        ));
+        Ok(())
     }
 
     #[test]

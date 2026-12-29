@@ -561,13 +561,21 @@ impl DeliveryProcessor {
             .await;
     }
 
+    fn retry_window_exhausted(&self, execution: &ExecutionRow) -> bool {
+        let now = execution.attempted_at.unwrap_or(execution.created_at);
+        let elapsed = (now - execution.created_at)
+            .to_std()
+            .unwrap_or(Duration::ZERO);
+        elapsed >= self.retry.window
+    }
+
     fn settle_one(
         &self,
         execution: &ExecutionRow,
         ting: &Result<&'static str, WebhookDeliveryError>,
         hooks: &Result<&'static str, WebhookDeliveryError>,
     ) -> Settled {
-        let last_attempt = execution.attempt_count >= i32::from(self.retry.max_attempts);
+        let last_attempt = self.retry_window_exhausted(execution);
         let ting_status = channel_status(ting, last_attempt);
         let webhook_status = channel_status(hooks, last_attempt);
 
@@ -607,7 +615,7 @@ impl DeliveryProcessor {
         let attempt = u16::try_from(execution.attempt_count).unwrap_or(u16::MAX);
         let ting = known_ting_status(&execution.ting_status);
         let webhooks = known_webhook_status(&execution.webhook_status);
-        let outcome = if error.is_retryable() && attempt < self.retry.max_attempts {
+        let outcome = if error.is_retryable() && !self.retry_window_exhausted(execution) {
             Outcome::Again(
                 retry_delay(&self.retry, execution.id, attempt),
                 error.reason().to_owned(),
@@ -1211,11 +1219,88 @@ mod tests {
 
     fn policy() -> RetrySettings {
         RetrySettings {
-            max_attempts: 8,
+            window: Duration::from_hours(72),
             base_delay: Duration::from_secs(30),
             max_delay: Duration::from_secs(3_600),
             jitter_percent: 20,
         }
+    }
+
+    #[tokio::test]
+    async fn retries_keep_going_past_eight_attempts_until_the_window_elapses() -> anyhow::Result<()>
+    {
+        let encryption = SecretCipherKeyring::from_base64url(
+            1,
+            &BTreeMap::from([(1, SecretString::from(URL_SAFE_NO_PAD.encode([7; 32])))]),
+        )?;
+        let pool =
+            sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://localhost/unused")?;
+        let processor = DeliveryProcessor::new(
+            PostgresRepository::new(pool.clone()),
+            crate::test_support::identity_store(pool, "http://127.0.0.1:9")?,
+            WebhookClient::new(Duration::from_secs(1), Duration::from_secs(1), 1024)?,
+            encryption,
+            DeliveryProcessorConfig {
+                production: false,
+                worker_id: "retry-window-test".into(),
+                lease_duration: Duration::from_secs(60),
+                max_concurrency: 1,
+                retry: policy(),
+            },
+            Metrics::new(),
+        );
+        let created = Utc::now();
+        let make_row = |attempt_count: i32, elapsed: chrono::TimeDelta| {
+            crate::infrastructure::postgres::ExecutionRow {
+                id: Uuid::now_v7(),
+                schedule_id: Uuid::now_v7(),
+                org_id: None,
+                silicon_id: "si:one".to_owned(),
+                schedule_version: 1,
+                schedule_kind: "one_time".to_owned(),
+                scheduled_for: created,
+                text: "wake".to_owned(),
+                timezone: "UTC".to_owned(),
+                status: "retrying".to_owned(),
+                ting_status: "pending".to_owned(),
+                webhook_status: "none".to_owned(),
+                attempt_count,
+                next_attempt_at: Some(created + elapsed),
+                attempted_at: Some(created + elapsed),
+                delivered_at: None,
+                hook_event_id: None,
+                failure_reason: None,
+                lease_owner: Some("retry-window-test".to_owned()),
+                lease_expires_at: Some(created + elapsed + chrono::TimeDelta::seconds(60)),
+                created_at: created,
+                updated_at: created + elapsed,
+            }
+        };
+        let transient = Err(WebhookDeliveryError::Retryable {
+            reason: "Ting is temporarily unavailable".to_owned(),
+        });
+        let mid_outage = processor.settle_one(
+            &make_row(20, chrono::TimeDelta::hours(24)),
+            &transient,
+            &Ok("none"),
+        );
+        assert!(matches!(
+            mid_outage.outcome,
+            crate::infrastructure::postgres::Outcome::Again(delay, _) if delay <= Duration::from_secs(3_600)
+        ));
+        assert_eq!(mid_outage.ting, "pending");
+
+        let expired = processor.settle_one(
+            &make_row(80, chrono::TimeDelta::hours(72)),
+            &transient,
+            &Ok("none"),
+        );
+        assert!(matches!(
+            expired.outcome,
+            crate::infrastructure::postgres::Outcome::Failed(_)
+        ));
+        assert_eq!(expired.ting, "failed");
+        Ok(())
     }
 
     #[test]
