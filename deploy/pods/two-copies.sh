@@ -36,7 +36,8 @@ if [ -n "${OLD_IMAGE:-}" ]; then
     docker run -d --name "$RUN-api-$n" "${POD[@]}" "${OLD[@]}" "$OLD_IMAGE" >/dev/null
     docker run -d --name "$RUN-worker-$n" "${POD[@]}" "${OLD[@]}" --entrypoint /usr/local/bin/remind-worker "$OLD_IMAGE" >/dev/null
   done
-  step two-copies ready "http://$RUN-"{api-1,api-2,worker-1,worker-2}":8080/readyz"
+  # The old version knows only its own address for this.
+  step two-copies ready "http://$RUN-"{api-1,api-2,worker-1,worker-2}":8080/health/ready"
   step two-copies before
   docker rm -f "$RUN-"{api-1,api-2,worker-1,worker-2} >/dev/null
 else
