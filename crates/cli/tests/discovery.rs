@@ -13,7 +13,7 @@ fn golden_accounts(remind: &str, accounts: &str) -> Value {
         "remind_backend_url": remind,
         "accounts_backend_url": accounts,
         "version": env!("CARGO_PKG_VERSION"),
-        "api_version": 2,
+        "api_version": 1,
         "sign_in": {
             "carbon": "remind login",
             "silicon": "silicon-accounts login --app remind -q | remind login --slt-stdin",

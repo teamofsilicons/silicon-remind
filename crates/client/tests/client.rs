@@ -17,15 +17,14 @@ fn schedule() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn requests_use_contract_two_with_a_bearer_and_an_optional_test_key()
+async fn requests_use_v1_with_a_bearer_and_an_optional_test_key()
 -> Result<(), Box<dyn std::error::Error>> {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/schedules"))
+        .and(path("/v1/schedules"))
         .and(query_param("silicon_id", "si:scout"))
         .and(query_param("section", "archived"))
         .and(header("authorization", "Bearer at-1"))
-        .and(header("x-remind-api-version", "2"))
         .and(header(
             "x-remind-test-key",
             "12345678901234567890123456789012",
@@ -38,10 +37,8 @@ async fn requests_use_contract_two_with_a_bearer_and_an_optional_test_key()
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/health/live"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({"service": "silicon-remind", "status": "ok", "version": "0.6.0"}),
-        ))
+        .and(path("/healthz"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
         .expect(1)
         .mount(&server)
         .await;
@@ -59,7 +56,8 @@ async fn requests_use_contract_two_with_a_bearer_and_an_optional_test_key()
         page.items[0].owner.as_ref().map(|o| o.uuid.as_str()),
         Some("zQo")
     );
-    client.health(false).await?;
+    let health = client.health(false).await?;
+    assert_eq!(health.status, "ok");
     let requests = server.received_requests().await.unwrap_or_default();
     assert_eq!(
         requests.len(),
@@ -68,7 +66,7 @@ async fn requests_use_contract_two_with_a_bearer_and_an_optional_test_key()
     );
     let health = requests
         .iter()
-        .find(|r| r.url.path() == "/health/live")
+        .find(|r| r.url.path() == "/healthz")
         .ok_or("health")?;
     assert!(
         !health.headers.contains_key("x-remind-test-key"),
@@ -81,7 +79,7 @@ async fn requests_use_contract_two_with_a_bearer_and_an_optional_test_key()
 async fn another_app_reads_with_a_verification_proof() -> Result<(), Box<dyn std::error::Error>> {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/auth/me"))
+        .and(path("/v1/auth/me"))
         .and(header("authorization", "Proof sap_proof"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "uuid": "aB3", "kind": "carbon", "id": "c:ada", "display_name": "Ada", "pfp_url": "",
@@ -112,9 +110,7 @@ async fn remind_errors_keep_code_message_hint_and_request_id()
 -> Result<(), Box<dyn std::error::Error>> {
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))
-        .and(path(
-            "/api/v2/schedules/01992000-0000-7000-8000-000000000001",
-        ))
+        .and(path("/v1/schedules/01992000-0000-7000-8000-000000000001"))
         .respond_with(
             ResponseTemplate::new(403)
                 .insert_header("retry-after", "7")
@@ -125,7 +121,7 @@ async fn remind_errors_keep_code_message_hint_and_request_id()
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/api/v2/silicons"))
+        .and(path("/v1/silicons"))
         .respond_with(ResponseTemplate::new(502).set_body_string("<html>bad gateway</html>"))
         .mount(&server)
         .await;

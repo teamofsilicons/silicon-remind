@@ -209,7 +209,7 @@ await run({
     await ways("DELETE /schedules/{schedule_id}", one, { token: scout }, { ok: 204, other: [[403, 404], { token: mallory }], wrong: [422, {}, { path: "/schedules/nonsense" }] });
 
     // What everybody may ask. A sign-in changes nothing, and the wrong input is a wrong method.
-    for (const path of ["/api/versions", "/health/live", "/health/ready"]) {
+    for (const path of ["/api/versions", "/health", "/healthz", "/readyz"]) {
       const operation = `GET ${path}`;
       await way(operation, "normal", 200, path);
       await way(operation, "without sign-in", 200, path);

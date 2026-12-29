@@ -6,7 +6,7 @@
 //!   Remind's own public client (no secret): the device flow for Carbons, a short-lived token
 //!   (`slt_…`) for Silicons, refresh and sign-out. It returns [`accounts::Tokens`]; where they
 //!   live is the caller's decision.
-//! - [`Client`] calls the Remind API (contract 2, `/api/v2`) with a Silicon Accounts access
+//! - [`Client`] calls the Remind API (`/v1`) with a Silicon Accounts access
 //!   token ([`Client::with_session`]), or, for another app reading on an account's behalf, a
 //!   User verification proof ([`Client::with_proof`]). [`Client::with_test_environment`]
 //!   selects a test environment's isolated data without changing any method.

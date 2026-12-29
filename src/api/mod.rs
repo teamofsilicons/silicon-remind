@@ -4,14 +4,14 @@ use std::{future::IntoFuture as _, sync::Arc, time::Duration};
 
 use axum::{
     Router,
-    extract::DefaultBodyLimit,
+    extract::{DefaultBodyLimit, Request},
     http::{HeaderName, header},
     middleware as axum_middleware,
     routing::{delete, get, post},
 };
 use secrecy::SecretString;
 use sqlx::PgPool;
-use tower::limit::ConcurrencyLimitLayer;
+use tower::{ServiceExt as _, limit::ConcurrencyLimitLayer, service_fn};
 use tower_http::{
     catch_panic::CatchPanicLayer, sensitive_headers::SetSensitiveRequestHeadersLayer,
     trace::TraceLayer,
@@ -177,21 +177,16 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
             middleware::authenticate,
         ));
 
-    Router::new()
+    let inner = Router::new()
         .route("/api/versions", get(handlers::versions))
-        .route("/health/live", get(handlers::health::live))
-        .route("/health/ready", get(handlers::health::ready))
         .route("/webhook", post(handlers::accounts_webhook::receive))
         .route("/webhook/", post(handlers::accounts_webhook::receive))
+        .route("/v1/testing-environment", get(handlers::testing::test_only))
         .route(
-            "/api/v2/testing-environment",
-            get(handlers::testing::test_only),
-        )
-        .route(
-            "/api/v2/testing-environment/cleanings",
+            "/v1/testing-environment/cleanings",
             post(handlers::testing::test_only),
         )
-        .nest("/api/v2", public_api)
+        .nest("/v1", public_api)
         .fallback(handlers::not_found)
         .method_not_allowed_fallback(handlers::method_not_allowed)
         .layer(axum_middleware::from_fn_with_state(
@@ -222,8 +217,42 @@ pub fn router(state: ApiState, settings: &Settings) -> Router {
         .layer(axum_middleware::from_fn(middleware::interface_cors))
         // Outside every layer: they must answer when the server is at its limit of requests.
         .route("/healthz", get(handlers::health::live))
+        .route("/health", get(handlers::health::live))
         .route("/readyz", get(handlers::health::can_serve))
-        .with_state(state)
+        .with_state(state);
+
+    // Outer router: rewrites legacy `/api/v2` paths to `/v1` in one place before routing so
+    // published 0.8.0 clients keep working alongside `/v1`, without adding wildcard path params.
+    Router::new().fallback_service(service_fn(move |mut request: Request| {
+        let service = inner.clone();
+        async move {
+            rewrite_api_v2_to_v1(&mut request);
+            service.oneshot(request).await
+        }
+    }))
+}
+
+fn rewrite_api_v2_to_v1(request: &mut Request) {
+    let uri = request.uri();
+    let rewritten = match uri.path().strip_prefix("/api/v2") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            let mut path_and_query = format!("/v1{rest}");
+            if let Some(query) = uri.query() {
+                path_and_query.push('?');
+                path_and_query.push_str(query);
+            }
+            path_and_query
+        }
+        _ => return,
+    };
+    if let Ok(path_and_query) = rewritten.parse::<http::uri::PathAndQuery>() {
+        let mut parts = uri.clone().into_parts();
+        parts.path_and_query = Some(path_and_query);
+        if let Ok(next) = http::Uri::from_parts(parts) {
+            *request.uri_mut() = next;
+            request.extensions_mut().insert(middleware::LegacyV2Path);
+        }
+    }
 }
 
 /// Connects dependencies and serves HTTP until graceful shutdown completes.

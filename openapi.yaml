@@ -9,11 +9,11 @@ info:
     Silicons of the same custodian) read them, as does any account the Silicon or its custodian
     shared them with. Carbons read; they never write reminders. Another app may read on an
     account's behalf with a verification proof (`Authorization: Proof sap_…`) on the read routes
-    marked with proofAuth. Contract version 2: send `X-Remind-API-Version: 2` (or omit it) and use
-    the /api/v2 paths; /api/v1 answers 410 api_version_retired. Test requests add
-    `X-Remind-Test-Key` and never fall through to production data.
+    marked with proofAuth. Requests go to `/v1` (with `/api/v2` kept as a compatibility alias for
+    0.8.0 clients); `/api/v1` answers 410 api_version_retired. Test requests add `X-Remind-Test-Key`
+    and never fall through to production data.
 servers:
-- url: https://backend.remind.teamofsilicons.com/api/v2
+- url: https://backend.remind.teamofsilicons.com/v1
 security:
 - bearerAuth: []
 tags:
@@ -891,42 +891,64 @@ paths:
           description: Cleaned
         default:
           $ref: '#/components/responses/Error'
-  /health/live:
+  /healthz:
     servers:
     - url: https://backend.remind.teamofsilicons.com
     get:
       tags:
       - Operations
-      operationId: healthLive
-      summary: Check live status
+      operationId: healthz
+      summary: Check process liveness
       security: []
       responses:
         '200':
           description: The process is serving
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: '#/components/schemas/Health'
-        default:
-          $ref: '#/components/responses/Error'
-  /health/ready:
+                type: string
+                example: ok
+  /health:
     servers:
     - url: https://backend.remind.teamofsilicons.com
     get:
       tags:
       - Operations
-      operationId: healthReady
-      summary: Check ready status
+      operationId: health
+      summary: Check process liveness
       security: []
       responses:
         '200':
-          description: Dependencies are reachable
+          description: The process is serving
           content:
-            application/json:
+            text/plain:
               schema:
-                $ref: '#/components/schemas/Health'
-        default:
-          $ref: '#/components/responses/Error'
+                type: string
+                example: ok
+  /readyz:
+    servers:
+    - url: https://backend.remind.teamofsilicons.com
+    get:
+      tags:
+      - Operations
+      operationId: readyz
+      summary: Check whether this copy can serve traffic
+      security: []
+      responses:
+        '200':
+          description: Main database is reachable and schema is current
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ok
+        '503':
+          description: Stopping or database unavailable
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: unavailable
   /webhook/:
     servers:
     - url: https://backend.remind.teamofsilicons.com
@@ -1442,11 +1464,14 @@ components:
           required:
           - code
           - message
+          - hint
           - request_id
           properties:
             code:
               type: string
             message:
+              type: string
+            hint:
               type: string
             request_id:
               type: string
@@ -1776,19 +1801,6 @@ components:
         key:
           type: string
           pattern: ^[a-zA-Z0-9]{32}$
-    Health:
-      type: object
-      required:
-      - service
-      - status
-      - version
-      properties:
-        service:
-          type: string
-        status:
-          type: string
-        version:
-          type: string
     AccountsEvent:
       type: object
       required:

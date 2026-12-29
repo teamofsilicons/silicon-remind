@@ -7,9 +7,9 @@ use url::Url;
 
 /// The production Remind backend ([`crate::endpoints::REMIND_BACKEND`]).
 pub const DEFAULT_URL: &str = crate::endpoints::REMIND_BACKEND;
-/// The API contract this client speaks (`/api/v2`, `X-Remind-API-Version: 2`).
-pub const API_VERSION: u32 = 2;
-const PREFIX: &str = "/api/v2";
+/// The API version this client speaks (`/v1`).
+pub const API_VERSION: u32 = 1;
+const PREFIX: &str = "/v1";
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
 /// How a request proves who is calling.
@@ -144,10 +144,11 @@ impl Client {
         }
     }
 
-    /// A request to `/api/v2{path}` (or exactly `path` when it starts with `/api/versions` or
-    /// `/health`).
+    /// A request to `/v1{path}` (or exactly `path` when it is a root probe or `/api/versions`).
     pub(crate) fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
-        let full = if path.starts_with("/health") || path == "/api/versions" {
+        let is_probe =
+            matches!(path, "/healthz" | "/health" | "/readyz") || path.starts_with("/health/");
+        let full = if is_probe || path == "/api/versions" {
             path.to_owned()
         } else {
             format!("{PREFIX}{path}")
@@ -156,10 +157,7 @@ impl Client {
             .base
             .join(&full)
             .map_err(|_| Error::Invalid("invalid API path".into()))?;
-        let mut request = self
-            .http
-            .request(method, url)
-            .header("x-remind-api-version", API_VERSION.to_string());
+        let mut request = self.http.request(method, url);
         match &self.credential {
             Some(Credential::Bearer(token)) => request = request.bearer_auth(token.expose()),
             Some(Credential::Proof(proof)) => {
@@ -168,11 +166,15 @@ impl Client {
             None => {}
         }
         if let Some(key) = &self.test_key
-            && !full.starts_with("/health")
+            && !is_probe
         {
             request = request.header("x-remind-test-key", key.expose());
         }
         Ok(request)
+    }
+
+    pub(crate) async fn raw(&self, request: RequestBuilder) -> Result<Vec<u8>> {
+        self.send(request).await
     }
 
     pub(crate) fn mutation(

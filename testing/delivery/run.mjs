@@ -18,7 +18,7 @@ const DATABASE = Object.assign(new URL(ADMIN), { pathname: "/remind_delivery" })
 const STAND = Number(process.env.PORT ?? 9188);
 const OUTSIDE = `http://127.0.0.1:${STAND}`;
 const API = `http://127.0.0.1:${STAND + 1}`;
-const PATH = process.env.API_PATH ?? "/api/v2";
+const PATH = process.env.API_PATH ?? "/v1";
 const KEYRING = JSON.stringify({ 1: randomBytes(32).toString("base64url") });
 let nextPort = STAND + 2;
 

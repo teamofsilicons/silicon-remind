@@ -6,12 +6,14 @@ use serde_json::Value;
 
 use super::{Harness, code};
 
-const API_PREFIX: &str = "/api/v2";
+const API_PREFIX: &str = "/v1";
+const LEGACY_PREFIX: &str = "/api/v2";
 const METHODS: [&str; 5] = ["get", "put", "post", "patch", "delete"];
 
 struct Documented {
     method: String,
     uri: String,
+    at_root: bool,
     security: Option<Value>,
 }
 
@@ -48,6 +50,7 @@ fn documented() -> anyhow::Result<Vec<Documented>> {
                 } else {
                     format!("{API_PREFIX}{concrete}")
                 },
+                at_root,
                 security: operation.get("security").cloned(),
             });
         }
@@ -96,13 +99,65 @@ async fn every_documented_operation_is_routed_and_guarded() -> anyhow::Result<()
                 (StatusCode::BAD_REQUEST, "test_environment_required"),
                 "{label}"
             );
+            assert!(
+                body["error"]["hint"]
+                    .as_str()
+                    .is_some_and(|h| !h.is_empty()),
+                "{label}"
+            );
         } else if !public {
             assert_eq!(
                 (status, code(&body)),
                 (StatusCode::UNAUTHORIZED, "unauthenticated"),
                 "{label} must require a credential"
             );
+            assert!(
+                body["error"]["hint"]
+                    .as_str()
+                    .is_some_and(|h| !h.is_empty()),
+                "{label}"
+            );
         }
+        // Every /v1 operation also answers identically under /api/v2 for published 0.8.0 clients.
+        if !operation.at_root
+            && let Some(suffix) = operation.uri.strip_prefix(API_PREFIX)
+        {
+            let legacy_uri = format!("{LEGACY_PREFIX}{suffix}");
+            let (legacy_status, legacy_body) = harness
+                .send(&operation.method, &legacy_uri, None, None, &[])
+                .await?;
+            assert_eq!(
+                (legacy_status, code(&legacy_body)),
+                (status, code(&body)),
+                "{} {legacy_uri} must match {label}",
+                operation.method
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn health_routes_return_plain_ok_and_legacy_health_paths_are_gone() -> anyhow::Result<()> {
+    use axum::body::Body;
+    use http::Request;
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+
+    let harness = Harness::new().await?;
+    for path in ["/healthz", "/health", "/readyz"] {
+        let response = harness
+            .app
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = String::from_utf8(response.into_body().collect().await?.to_bytes().to_vec())?;
+        assert_eq!(body, "ok", "{path} must answer plain ok without metadata");
+    }
+    for gone in ["/health/live", "/health/ready"] {
+        let (status, _) = harness.send("GET", gone, None, None, &[]).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{gone} must be removed");
     }
     Ok(())
 }

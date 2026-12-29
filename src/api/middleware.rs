@@ -50,21 +50,29 @@ pub async fn enforce_timeout(
     }
 }
 
+/// Marker attached by the outer compatibility router when a request arrived under `/api/v2`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LegacyV2Path;
+
 /// Rejects retired `/api/v1` and conflicting `X-Remind-API-Version` headers without touching the
-/// database.
+/// database. Requests under `/v1` need no version header.
 pub async fn check_api_version(
     State(state): State<ApiState>,
     request: Request,
     next: Next,
 ) -> Response {
+    let legacy_v2 = request.extensions().get::<LegacyV2Path>().is_some();
     let path = request.uri().path();
-    if !path.starts_with("/api/v") || path == "/api/versions" {
+    if !legacy_v2 && (!path.starts_with("/api/v") || path == "/api/versions") {
         return next.run(request).await;
     }
-    let path_version = path
-        .strip_prefix("/api/v")
-        .and_then(|s| s.split('/').next())
-        .and_then(|s| s.parse::<i32>().ok());
+    let path_version = if legacy_v2 {
+        Some(2)
+    } else {
+        path.strip_prefix("/api/v")
+            .and_then(|s| s.split('/').next())
+            .and_then(|s| s.parse::<i32>().ok())
+    };
     let headers: Vec<_> = request
         .headers()
         .get_all("x-remind-api-version")
@@ -77,9 +85,10 @@ pub async fn check_api_version(
                 "error": {
                     "code": "api_version_retired",
                     "message": format!(
-                        "Remind API v1 was retired when Remind moved to Silicon Accounts sign-in. Use /api/v2 with X-Remind-API-Version: 2 and a Silicon Accounts access token; see {}",
+                        "Remind API /api/v1 was retired when Remind moved to Silicon Accounts sign-in. Use /v1 with a Silicon Accounts access token; see {}",
                         state.version_policy
                     ),
+                    "hint": "Call /v1 instead of /api/v1 with a Silicon Accounts Bearer token.",
                     "request_id": crate::request_context::current_request_id()
                 }
             })),
@@ -97,7 +106,8 @@ pub async fn check_api_version(
             axum::Json(serde_json::json!({
                 "error": {
                     "code": "unsupported_api_version",
-                    "message": "Use /api/v2 and X-Remind-API-Version: 2; discover supported protocols at /api/versions",
+                    "message": "Use /v1 (or /api/v2 with X-Remind-API-Version: 2); discover supported protocols at /api/versions",
+                    "hint": "Send requests to /v1 without an X-Remind-API-Version header, or use /api/v2 with X-Remind-API-Version: 2.",
                     "request_id": crate::request_context::current_request_id()
                 }
             })),
@@ -130,11 +140,11 @@ fn requires_live_token_check(method: &http::Method, route: &str) -> bool {
 /// Routes that accept `Authorization: Proof sap_…` (GET only, scope
 /// `remind.schedules.read`). Everything else needs an access token.
 pub const PROOF_READ_ROUTES: &[&str] = &[
-    "/api/v2/schedules",
-    "/api/v2/schedules/{schedule_id}",
-    "/api/v2/schedules/{schedule_id}/executions",
-    "/api/v2/silicons",
-    "/api/v2/auth/me",
+    "/v1/schedules",
+    "/v1/schedules/{schedule_id}",
+    "/v1/schedules/{schedule_id}/executions",
+    "/v1/silicons",
+    "/v1/auth/me",
 ];
 
 /// The credential a request presented.
@@ -184,12 +194,12 @@ pub async fn authenticate(
                 let actor = state.identity.resolve_bearer(&claims).await?;
                 if actor.is_silicon() && state.ting.is_some()
                     && selected.is_none()
-                    && matches!((method.as_str(), route.as_str()), ("GET", "/api/v2/auth/me") | ("POST", "/api/v2/schedules"))
+                    && matches!((method.as_str(), route.as_str()), ("GET", "/v1/auth/me") | ("POST", "/v1/schedules"))
                     && super::handlers::ting::enrol(&state, &actor, &token, false).await.is_err()
                 {
                     tracing::warn!("Ting enrolment deferred until the next sign-in or schedule creation");
                 }
-                if method == http::Method::PUT && route == "/api/v2/ting" {
+                if method == http::Method::PUT && route == "/v1/ting" {
                     request.extensions_mut().insert(token);
                 }
                 actor
@@ -198,7 +208,7 @@ pub async fn authenticate(
                 if method != http::Method::GET || !PROOF_READ_ROUTES.contains(&route.as_str()) {
                     return Err(AppError::unauthenticated(
                         "proof_not_accepted",
-                        "Remind accepts proofs only for reading: GET /api/v2/schedules, /schedules/{id}, /schedules/{id}/executions, /silicons and /auth/me. Everything else needs the account's own access token.",
+                        "Remind accepts proofs only for reading: GET /v1/schedules, /schedules/{id}, /schedules/{id}/executions, /silicons and /auth/me. Everything else needs the account's own access token.",
                     ));
                 }
                 if state.proof_issuers.is_empty() {
@@ -361,7 +371,7 @@ pub async fn interface_cors(request: Request, next: Next) -> Response {
             ACCESS_CONTROL_REQUEST_METHOD, ORIGIN, VARY,
         },
     };
-    if !(request.uri().path().starts_with("/api/v2/") || request.uri().path() == "/api/versions")
+    if !(request.uri().path().starts_with("/v1/") || request.uri().path() == "/api/versions")
         || !request.headers().contains_key(ORIGIN)
     {
         return next.run(request).await;
