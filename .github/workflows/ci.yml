@@ -70,6 +70,40 @@ jobs:
       - name: Run documentation tests
         run: cargo test --locked -p silicon-remind-client --doc
 
+  delivery:
+    name: Reminders arrive on time
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      REMIND_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release --bins
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Let PostgreSQL count statements
+        run: |
+          psql "$REMIND_TEST_POSTGRES_URL" -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'"
+          docker restart "${{ job.services.postgres.id }}"
+          for _ in $(seq 30); do pg_isready -h 127.0.0.1 && break; sleep 1; done
+      - run: node testing/delivery/run.mjs
+
   openapi:
     name: OpenAPI contract
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

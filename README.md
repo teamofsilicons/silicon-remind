@@ -175,6 +175,15 @@ REMIND_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/postgres make test
 ```
 
 Without the variable they start a disposable PostgreSQL container through Testcontainers, which needs Docker.
+On macOS run `ulimit -n 10240` first: the tests open more files than the 256 it allows.
+
+Whether every reminder arrives, once and on time, is tested with the real programs, also while a worker is killed, Ting is
+away, or somebody's webhooks never answer. The top of the file says what it needs:
+
+```sh
+cargo build --release --bins
+node testing/delivery/run.mjs
+```
 
 ## CLI and Rust client
 
